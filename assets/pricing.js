@@ -116,7 +116,7 @@ async function refundFlow() {
     return;
   }
   const detail = r.used === 0 ? '이번 이용 기간에 세션을 사용하지 않아 <strong>전액</strong> 환불돼요.'
-    : `사용 ${r.used}회 × ${won(r.unit)} = ${won(r.usedAmt)} / 경과 ${r.elapsedDays}일 ÷ ${r.periodDays}일 = ${won(r.elapsedAmt)}<br>큰 금액 <strong>${won(r.deduct)}</strong>을 빼고 환불해요.`;
+    : `사용 ${r.used}회 × ${won(r.unit)} = ${won(r.usedAmt)} / 경과 ${r.elapsedDays}일 × ${won(r.dayUnit)} = ${won(r.elapsedAmt)}<br>큰 금액 <strong>${won(r.deduct)}</strong>을 빼고 환불해요.`;
   openModal(`<h2 id="modal-title" style="font-size:20px">환불 예상 금액</h2>
     <div class="price" style="font-size:30px;font-weight:700;margin:8px 0">${won(r.refund)} <small class="muted" style="font-size:14px">/ 결제 ${won(r.price)}</small></div>
     <p class="small">${detail}</p>

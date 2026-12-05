@@ -34,19 +34,20 @@ window.APP_CONFIG = {
   },
 
   // 요금제 — functions/plans.js 와 반드시 같은 값으로 맞춰요.
+  // dayUnit: 환불 시 경과 1일 금액 (한 달은 실제 일수와 관계없이 30일로 계산)
   // kind: sub(매달 자동결제) / pass(단건 결제) · months·days: 이용 기간 · refundUnit: 환불 시 1회 금액 · visible: 요금제 화면 표시 여부
   plans: [
-    { id: 'daily', kind: 'sub', name: 'Daily', ko: '데일리', price: 60000, months: 1, perDay: 1, perCycle: 31, refundUnit: 2000,
+    { id: 'daily', kind: 'sub', name: 'Daily', ko: '데일리', price: 60000, months: 1, perDay: 1, perCycle: 31, refundUnit: 2000, dayUnit: 2000,
       dsc: '하루 1회 · 매일 꾸준히 30분', badge: '꾸준히', visible: true },
-    { id: 'flex', kind: 'sub', name: 'Flex', ko: '플렉스', price: 60000, months: 1, perDay: 3, perCycle: 25, refundUnit: 2400,
+    { id: 'flex', kind: 'sub', name: 'Flex', ko: '플렉스', price: 60000, months: 1, perDay: 3, perCycle: 25, refundUnit: 2400, dayUnit: 2000,
       dsc: '하루 최대 3회 · 한 달 25회', badge: '몰아서', visible: true },
-    // 면접 7일 패스: Job Interview 과정 60개 대화만 이용 · 환불은 하루 15,000원(105,000 ÷ 7)과 1회 1,750원(105,000 ÷ 60) 중 큰 금액 공제
-    { id: 'pass7', kind: 'pass', name: '면접 7일 패스', ko: '단건', price: 105000, days: 7, perDay: 10, perCycle: 60, refundUnit: 1750, onlyCategory: 'interview',
+    // 면접 7일 패스: Job Interview 과정 60개 대화만 이용 · 환불은 하루 9,000원(63,000 ÷ 7)과 1회 1,050원(63,000 ÷ 60) 중 큰 금액 공제
+    { id: 'pass7', kind: 'pass', name: '면접 7일 패스', ko: '단건', price: 63000, days: 7, perDay: 10, perCycle: 60, refundUnit: 1050, dayUnit: 9000, onlyCategory: 'interview',
       dsc: '7일 동안 하루 최대 10회 · 면접 대화 60개 전부', badge: '면접 대비', visible: true },
     // 연간 요금제 (만들어만 두고 아직 표시하지 않음 — 월 60,000 × 12 = 720,000에서 20,000 할인)
-    { id: 'daily_year', kind: 'sub', name: 'Daily 연간', ko: '연간', price: 700000, months: 12, perDay: 1, perCycle: 31, refundUnit: 2000,
+    { id: 'daily_year', kind: 'sub', name: 'Daily 연간', ko: '연간', price: 700000, months: 12, perDay: 1, perCycle: 31, refundUnit: 2000, dayUnit: 1944,
       dsc: '하루 1회 · 12개월 (매달 횟수 새로 채움)', badge: '연간 할인', visible: false },
-    { id: 'flex_year', kind: 'sub', name: 'Flex 연간', ko: '연간', price: 700000, months: 12, perDay: 3, perCycle: 25, refundUnit: 2400,
+    { id: 'flex_year', kind: 'sub', name: 'Flex 연간', ko: '연간', price: 700000, months: 12, perDay: 3, perCycle: 25, refundUnit: 2400, dayUnit: 1944,
       dsc: '하루 최대 3회 · 매달 25회 · 12개월', badge: '연간 할인', visible: false }
   ],
 

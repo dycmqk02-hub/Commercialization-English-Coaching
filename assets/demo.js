@@ -65,9 +65,10 @@ export function makeDemo(cfg) {
     const periodDays = Math.round((sub.periodEnd - sub.periodStart) / DAY);
     const elapsedDays = Math.max(1, Math.ceil((now - sub.periodStart) / DAY));
     if (used === 0) return { eligible: true, refund: price, price, used, unit, elapsedDays, periodDays, usedAmt: 0, elapsedAmt: 0, deduct: 0, rule: '미사용 전액 환불' };
-    const usedAmt = used * unit, elapsedAmt = Math.round(price * elapsedDays / periodDays);
+    const dayUnit = plan.dayUnit || Math.round(price / 30);
+    const usedAmt = used * unit, elapsedAmt = Math.min(price, elapsedDays * dayUnit);
     const deduct = Math.max(usedAmt, elapsedAmt), r = Math.max(0, price - deduct);
-    return { eligible: r > 0, reason: r > 0 ? '' : '공제 후 환불 금액이 없어요.', refund: r, price, used, unit, elapsedDays, periodDays, usedAmt, elapsedAmt, deduct, rule: usedAmt >= elapsedAmt ? '사용분 공제' : '경과분 공제' };
+    return { eligible: r > 0, reason: r > 0 ? '' : '공제 후 환불 금액이 없어요.', refund: r, price, used, unit, dayUnit, elapsedDays, periodDays, usedAmt, elapsedAmt, deduct, rule: usedAmt >= elapsedAmt ? '사용분 공제' : '경과분 공제' };
   }
 
   const handlers = {

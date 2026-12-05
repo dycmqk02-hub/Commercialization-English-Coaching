@@ -79,6 +79,35 @@ function closeModal() { $('#modal').hidden = true; document.body.style.overflow 
 document.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal') && !$('#modal').hidden) closeModal(); });
 
+/* 기기 표시값: 저장 공간 세 곳(localStorage·쿠키·IndexedDB)에 나눠 두고, 하나라도 남아 있으면 되살려요.
+ * 무작위 값이라 개인을 알아볼 수 없고, 무료 체험 횟수 확인에만 써요. */
+async function deviceId() {
+  const KEY = 'erun_did', ok = v => /^[a-z0-9]{24,40}$/.test(v || '');
+  const idb = (mode, val) => new Promise(res => {
+    try {
+      const r = indexedDB.open('erun', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onerror = () => res(null);
+      r.onsuccess = () => {
+        try {
+          const tx = r.result.transaction('kv', mode), st = tx.objectStore('kv');
+          if (mode === 'readonly') { const g = st.get(KEY); g.onsuccess = () => res(g.result || null); g.onerror = () => res(null); }
+          else { st.put(val, KEY); tx.oncomplete = () => res(val); tx.onerror = () => res(null); }
+        } catch { res(null); }
+      };
+    } catch { res(null); }
+  });
+  let id = null;
+  try { id = localStorage.getItem(KEY); } catch { /* ignore */ }
+  if (!ok(id)) id = (document.cookie.match(/(?:^|; )erun_did=([a-z0-9]+)/) || [])[1];
+  if (!ok(id)) id = await idb('readonly');
+  if (!ok(id)) id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  try { localStorage.setItem(KEY, id); } catch { /* ignore */ }
+  document.cookie = `erun_did=${id}; max-age=${60 * 60 * 24 * 400}; path=/; SameSite=Lax`;
+  await idb('readwrite', id);
+  return id;
+}
+
 /* 30초 온보딩 팝업 — ① 주제 선택 → ② (면접·비즈니스만) 직업/전공 입력 → ③ 대화 시작 */
 const TRIAL_TOPICS = [
   { id: 'daily-kpop', cat: 'Daily Conversation', title: 'K-POP 수다', dsc: '미국인 친구와 좋아하는 K-POP 가수·노래 이야기', needsJob: false },
@@ -98,7 +127,7 @@ function topicPickerHtml(sel, job, name) {
     </div>
     <div class="form-row job-row" ${trialTopic(sel).needsJob ? '' : 'hidden'} style="margin-top:14px">
       <label for="${name}-job">내 직업 또는 전공</label>
-      <input id="${name}-job" type="text" maxlength="80" value="${esc(job || '')}" placeholder="예) 회계법인 감사팀 회계사, 반도체 해외영업, 컴퓨터공학 전공">
+      <input id="${name}-job" type="text" maxlength="80" value="${esc(job || '')}" placeholder="예) 반도체 해외생산, 상장사 재무팀 팀원, 컴퓨터공학 전공">
       <span class="hint">면접 질문과 미팅 상황을 여기에 맞춰요. 회사명·실명은 적지 마세요.</span>
     </div>`;
 }

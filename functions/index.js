@@ -253,7 +253,8 @@ exports.changePlan = onCall(callOpts(), async req => {
 });
 
 /* ───────── 환불 ─────────
- * 미사용: 전액 / 사용: 결제액 - max(사용 세션 수 × 월요금/30, 월요금 × 경과일수/기간일수) / 남은 기간 7일 미만: 불가 */
+ * 미사용: 전액 / 사용: 결제액 - max(사용 세션 수 × 1회 금액, 경과일수 × 1일 금액) / 월 요금제 남은 기간 7일 미만: 불가
+ * 1일 금액은 달의 실제 일수와 관계없이 한 달 30일로 계산 (60,000 ÷ 30 = 2,000원) */
 function computeRefund(sub, usage, last, now = Date.now()) {
   const no = reason => ({ eligible: false, reason });
   if (!sub || !['active', 'past_due'].includes(sub.status)) return no('환불할 수 있는 구독이 없어요.');
@@ -269,11 +270,12 @@ function computeRefund(sub, usage, last, now = Date.now()) {
   const elapsedDays = Math.min(periodDays, Math.floor((now - sub.periodStart) / DAY) + 1);
   if (used === 0) return { eligible: true, refund: price, price, used, unit, elapsedDays, periodDays, usedAmt: 0, elapsedAmt: 0, deduct: 0, rule: '미사용 전액 환불' };
   const usedAmt = used * unit;
-  const elapsedAmt = Math.round(price * elapsedDays / periodDays);
+  const dayUnit = plan.dayUnit || Math.round(price / 30);
+  const elapsedAmt = Math.min(price, elapsedDays * dayUnit);
   const deduct = Math.max(usedAmt, elapsedAmt);
   const refund = Math.max(0, Math.floor(price - deduct));
   if (refund <= 0) return no('사용분과 경과분을 빼면 환불할 금액이 없어요.');
-  return { eligible: true, refund, price, used, unit, elapsedDays, periodDays, usedAmt, elapsedAmt, deduct, rule: usedAmt >= elapsedAmt ? '사용분 공제' : '경과분 공제' };
+  return { eligible: true, refund, price, used, unit, dayUnit, elapsedDays, periodDays, usedAmt, elapsedAmt, deduct, rule: usedAmt >= elapsedAmt ? '사용분 공제' : '경과분 공제' };
 }
 exports.refundPreview = onCall(callOpts(), async req => {
   const uid = member(req);
@@ -368,16 +370,39 @@ exports.finishSession = onCall(callOpts(), async req => {
 });
 
 /* ───────── 무료 체험 제한 (가입 불필요) ─────────
- * 기기(브라우저의 익명 계정)당 평생 3회 — 날마다 초기화되지 않아요. 화면에는 횟수를 알리지 않아요. */
-const TRIAL_LIFETIME = 3;
+ * 화면에는 횟수를 알리지 않고, 아래 중 하나라도 걸리면 막아요.
+ * ① 기기: 익명 계정 · 기기 표시값(브라우저 저장 공간 3곳) 각각 평생 3회 — 한쪽만 지워도 다른 쪽으로 걸러요
+ * ② 같은 네트워크: 1시간 5회 · 하루 20회 (공용 와이파이 오탐을 줄이려고 평생 제한이 아닌 속도 제한만)
+ * ③ 하루 전체 예산: TRIAL_DAILY_BUDGET_KRW(기본 100,000원) ÷ 체험 1회 예상 비용 TRIAL_COST_KRW(기본 100원) = 하루 1,000회
+ * ④ App Check(reCAPTCHA Enterprise): 프로그램으로 자동 반복 요청 차단 */
+const TRIAL_LIFETIME = 3, TRIAL_IP_HOUR = 5, TRIAL_IP_DAY = 20;
+const TRIAL_DAILY_MAX = Math.floor(Number(process.env.TRIAL_DAILY_BUDGET_KRW || 100000) / Number(process.env.TRIAL_COST_KRW || 100));
 exports.trialStart = onCall(callOpts(), async req => {
   if (!req.auth) throw new HttpsError('unauthenticated', '잠시 뒤 다시 시도해 주세요.');
-  const devRef = db.doc(`trials/d_${req.auth.uid}`);
-  const expireAt = admin.firestore.Timestamp.fromMillis(Date.now() + 365 * DAY);
+  const did = String((req.data || {}).deviceId || '');
+  if (!/^[a-z0-9]{24,40}$/.test(did)) throw new HttpsError('invalid-argument', '페이지를 새로 고친 뒤 다시 시도해 주세요.');
+  const fwd = String(req.rawRequest.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const ip = fwd || req.rawRequest.ip || 'unknown';
+  // 네트워크 주소는 원래 값으로 되돌릴 수 없는 해시로만 저장하고 이틀 뒤 자동 삭제
+  const netId = crypto.createHash('sha256').update(`${ip}|${process.env.GCLOUD_PROJECT}`).digest('hex').slice(0, 32);
+  const now = Date.now(), today = kstDay(now), hour = Math.floor(now / 3600000);
+  const uidRef = db.doc(`trials/d_${req.auth.uid}`), didRef = db.doc(`trials/v_${did}`);
+  const netRef = db.doc(`trials/n_${netId}`), budRef = db.doc(`trials/budget_${today}`);
+  const year = admin.firestore.Timestamp.fromMillis(now + 365 * DAY), twoDays = admin.firestore.Timestamp.fromMillis(now + 2 * DAY);
+  const DONE = '무료 체험을 모두 이용했어요. 회원가입하면 바로 이어서 연습할 수 있어요.';
   await db.runTransaction(async tx => {
-    const d = await tx.get(devRef);
-    if ((d.exists ? d.data().count : 0) >= TRIAL_LIFETIME) throw new HttpsError('resource-exhausted', '무료 체험을 모두 이용했어요. 회원가입하면 바로 이어서 연습할 수 있어요.');
-    tx.set(devRef, { count: FieldValue.increment(1), expireAt }, { merge: true });
+    const [u, v, n, g] = await Promise.all([tx.get(uidRef), tx.get(didRef), tx.get(netRef), tx.get(budRef)]);
+    const cnt = d => (d.exists ? d.data().count || 0 : 0);
+    if (cnt(u) >= TRIAL_LIFETIME || cnt(v) >= TRIAL_LIFETIME) throw new HttpsError('resource-exhausted', DONE);
+    const nd = n.exists ? n.data() : {};
+    const hourCount = nd.hour === hour ? nd.hourCount || 0 : 0, dayCount = nd.day === today ? nd.dayCount || 0 : 0;
+    if (dayCount >= TRIAL_IP_DAY) throw new HttpsError('resource-exhausted', DONE);
+    if (hourCount >= TRIAL_IP_HOUR) throw new HttpsError('resource-exhausted', '지금 같은 곳에서 체험이 몰리고 있어요. 잠시 뒤 다시 시도하거나 회원가입 후 이용해 주세요.');
+    if (cnt(g) >= TRIAL_DAILY_MAX) throw new HttpsError('resource-exhausted', '오늘 무료 체험이 마감됐어요. 내일 다시 오시거나 회원가입하면 바로 이용할 수 있어요.');
+    tx.set(uidRef, { count: FieldValue.increment(1), expireAt: year }, { merge: true });
+    tx.set(didRef, { count: FieldValue.increment(1), expireAt: year }, { merge: true });
+    tx.set(netRef, { hour, hourCount: hourCount + 1, day: today, dayCount: dayCount + 1, expireAt: twoDays });
+    tx.set(budRef, { count: FieldValue.increment(1), expireAt: twoDays }, { merge: true });
   });
   return { ok: true };
 });

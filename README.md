@@ -30,7 +30,11 @@
 - **Firestore `users/{uid}`**: 무작위 닉네임, 연령 확인 여부, 약관 동의, 구독 상태, 세션 횟수만. 본인만 읽기 가능, 쓰기는 서버만.
 - **카드 정보 없음**: 카드는 토스 결제창에서만 입력. 서버는 토스가 발급한 빌링키만 `billing/{uid}`(브라우저 접근 차단)에 보관.
 - **대화·음성 미보관**: AI 처리에만 쓰고 서버에 저장하지 않음. 학습 기록은 사용자 브라우저(localStorage).
-- **무료 체험 제한**: 기기(브라우저의 익명 계정)당 **평생 3회**, 화면에 횟수 안내 없이 3회 뒤 차단. 네트워크 기준 제한 없음(학교·회사 와이파이 공용). 체험 기록은 마지막 체험 1년 뒤 자동 삭제(TTL).
+- **무료 체험 제한** (화면에 횟수 안내 없이 차단, `functions/index.js` `trialStart`)
+  - 기기: 익명 계정과 기기 표시값(localStorage·쿠키·IndexedDB 세 곳, 하나만 남아도 복원) 각각 평생 3회
+  - 같은 네트워크(해시): 1시간 5회 · 하루 20회 속도 제한만 (공용 와이파이 오탐 방지, 평생 제한 없음)
+  - 하루 전체: `functions/.env`의 `TRIAL_DAILY_BUDGET_KRW`(기본 100000) ÷ `TRIAL_COST_KRW`(기본 100) = 하루 1,000회
+  - App Check(reCAPTCHA Enterprise)로 자동 반복 요청 차단 체험 기록은 마지막 체험 1년 뒤 자동 삭제(TTL).
 - **링크 미리보기**: `assets/og.png`(1200×630)와 og/twitter 메타 태그. 도메인을 바꾸면 각 HTML의 `og:url`·`og:image` 주소도 바꾸기.
 
 ## 처음 설정 (운영자)
@@ -54,7 +58,7 @@
    firebase deploy --only functions,firestore:rules
    ```
    App Check 설정 전에 잠깐 테스트하려면 `functions/.env`에 `ENFORCE_APP_CHECK=false` (출시 전 반드시 삭제)
-4. **요금** — Daily·Flex 월 60,000원, 면접 7일 패스 105,000원(단건, Job Interview 60개 대화 전용). 연간 요금제(Daily 연간·Flex 연간 700,000원)는 `visible: false`로 만들어만 둠 → 표시하려면 `assets/config.js`에서 `visible: true`, `functions/plans.js`에서 `hidden` 삭제, 이용약관 제4조 표에 행 추가. 바꿀 때는 `assets/config.js`의 `plans`와 `functions/plans.js`를 같은 값으로 수정 후 둘 다 배포
+4. **요금** — Daily·Flex 월 60,000원, 면접 7일 패스 63,000원(단건, Job Interview 60개 대화 전용). 연간 요금제(Daily 연간·Flex 연간 700,000원)는 `visible: false`로 만들어만 둠 → 표시하려면 `assets/config.js`에서 `visible: true`, `functions/plans.js`에서 `hidden` 삭제, 이용약관 제4조 표에 행 추가. 바꿀 때는 `assets/config.js`의 `plans`와 `functions/plans.js`를 같은 값으로 수정 후 둘 다 배포
 5. **비용 방어** — Google Cloud 결제 → 예산 및 알림에서 월 예산 알림(50%·90%·100%) 설정, AI Logic 사용자별 분당 한도 20회 유지
 6. **로그인 수단 추가** (설정 후 `assets/config.js`의 `loginProviders`에서 true로)
    - Google: Authentication에서 사용 설정만 하면 됨
@@ -72,8 +76,9 @@
 
 ## 환불 규칙 (functions `computeRefund`)
 
-- 미사용: 전액 / 사용: 결제액 − max(사용 세션 수 × 1회 금액, 결제액 × 경과일수 ÷ 기간일수) / 월 요금제는 남은 기간 7일 미만 환불 불가
-- 1회 금액(`refundUnit`): Daily 2,000원(60,000 ÷ 30) · Flex 2,400원(60,000 ÷ 25) · 면접 7일 패스 1,750원(105,000 ÷ 60), 경과분 하루 15,000원
+- 미사용: 전액 / 사용: 결제액 − max(사용 세션 수 × 1회 금액, 경과일수 × 1일 금액) / 월 요금제는 남은 기간 7일 미만 환불 불가
+- 1일 금액(`dayUnit`): 월 요금제는 달의 실제 일수와 관계없이 **30일 기준** 2,000원 (31일 달은 마지막 하루, 2월은 1~2일치가 환불되지 않음) · 면접 7일 패스 9,000원(63,000 ÷ 7)
+- 1회 금액(`refundUnit`): Daily 2,000원(60,000 ÷ 30) · Flex 2,400원(60,000 ÷ 25) · 면접 7일 패스 1,050원(63,000 ÷ 60)
 - 요금제 화면에서 예상 금액 확인 후 바로 요청 → 토스 결제 취소 API로 부분/전액 취소, 구독 즉시 종료
 
 ## 내 목소리 녹음

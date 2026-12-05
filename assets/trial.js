@@ -72,7 +72,7 @@ async function start() {
   if (!window.FB.configured) { root.innerHTML = `<div class="card narrow notice">서비스 준비 중이라 지금은 체험할 수 없어요.</div>`; return; }
   try {
     if (!window.FB.user) await window.FB.signInAnon();
-    await window.FB.call('trialStart', {});
+    await window.FB.call('trialStart', { deviceId: await deviceId() });
   } catch (e) {
     root.innerHTML = `<div class="card narrow"><p class="notice">${esc(e.message)}</p>
       <div class="btn-row" style="margin-top:14px"><a class="btn btn-primary" href="signup.html">회원가입하고 계속하기</a><a class="btn" href="index.html">처음으로</a></div></div>`;
