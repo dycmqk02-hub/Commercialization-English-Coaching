@@ -40,7 +40,7 @@ window.APP_CONFIG = {
       dsc: '하루 1회 · 매일 꾸준히 30분', badge: '꾸준히', visible: true },
     { id: 'flex', kind: 'sub', name: 'Flex', ko: '플렉스', price: 60000, months: 1, perDay: 3, perCycle: 25, refundUnit: 2400,
       dsc: '하루 최대 3회 · 한 달 25회', badge: '몰아서', visible: true },
-    { id: 'pass7', kind: 'pass', name: '면접 7일 패스', ko: '단건', price: 24000, days: 7, perDay: 3, perCycle: 10, refundUnit: 2400,
+    { id: 'pass7', kind: 'pass', name: '면접 7일 패스', ko: '단건', price: 30000, days: 7, perDay: 3, perCycle: 10, refundUnit: 3000,
       dsc: '7일 동안 하루 최대 3회 · 총 10회 · 면접 집중', badge: '면접 대비', visible: true },
     // 연간 요금제 (만들어만 두고 아직 표시하지 않음 — 월 60,000 × 12 = 720,000에서 20,000 할인)
     { id: 'daily_year', kind: 'sub', name: 'Daily 연간', ko: '연간', price: 700000, months: 12, perDay: 1, perCycle: 31, refundUnit: 2000,

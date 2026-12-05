@@ -34,7 +34,6 @@ function setupView() {
       <div class="card" id="setup">
         ${topicPickerHtml(sel, pref.job, 'topic')}
         <div class="btn-row"><button type="button" class="btn btn-primary btn-lg" id="go">대화 시작</button></div>
-        <p class="small muted" style="margin:10px 0 0">무료 체험은 한 사람당 ${T.lifetimeMax || 3}번까지예요.</p>
       </div>
     </div>`;
   const read = bindTopicPicker($('#setup'), 'topic');
@@ -73,8 +72,7 @@ async function start() {
   if (!window.FB.configured) { root.innerHTML = `<div class="card narrow notice">서비스 준비 중이라 지금은 체험할 수 없어요.</div>`; return; }
   try {
     if (!window.FB.user) await window.FB.signInAnon();
-    const r = await window.FB.call('trialStart', {});
-    state.remaining = r && typeof r.remaining === 'number' ? r.remaining : null;
+    await window.FB.call('trialStart', {});
   } catch (e) {
     root.innerHTML = `<div class="card narrow"><p class="notice">${esc(e.message)}</p>
       <div class="btn-row" style="margin-top:14px"><a class="btn btn-primary" href="signup.html">회원가입하고 계속하기</a><a class="btn" href="index.html">처음으로</a></div></div>`;
@@ -111,7 +109,6 @@ function chatView() {
           <div class="muted small">무료 체험 · 텍스트 채팅</div>
           <div class="timer" id="t-left">${fmt(state.left)}</div>
           <div class="muted small">남은 시간</div>
-          ${state.remaining !== null ? `<div class="small muted" style="margin-top:6px">남은 무료 체험 ${state.remaining}회</div>` : ''}
         </div>
         <div class="card btn-row" style="flex-direction:column">
           <button type="button" class="btn" id="auto" aria-pressed="true">자동 읽어주기 켬</button>

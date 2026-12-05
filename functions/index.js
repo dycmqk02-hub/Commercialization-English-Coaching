@@ -367,26 +367,18 @@ exports.finishSession = onCall(callOpts(), async req => {
 });
 
 /* ───────── 무료 체험 제한 (가입 불필요) ─────────
- * 브라우저(익명 계정)당 평생 3회, 같은 네트워크(해시)당 평생 10회 — 날마다 초기화되지 않아요 */
-const TRIAL_LIFETIME = 3, TRIAL_NETWORK_LIFETIME = 10;
+ * 기기(브라우저의 익명 계정)당 평생 3회 — 날마다 초기화되지 않아요. 화면에는 횟수를 알리지 않아요. */
+const TRIAL_LIFETIME = 3;
 exports.trialStart = onCall(callOpts(), async req => {
   if (!req.auth) throw new HttpsError('unauthenticated', '잠시 뒤 다시 시도해 주세요.');
-  const fwd = String(req.rawRequest.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  const ip = fwd || req.rawRequest.ip || 'unknown';
-  // 네트워크 주소는 원래 값으로 되돌릴 수 없는 해시로만 저장
-  const netId = crypto.createHash('sha256').update(`${ip}|${process.env.GCLOUD_PROJECT}`).digest('hex').slice(0, 32);
-  const netRef = db.doc(`trials/n_${netId}`), devRef = db.doc(`trials/d_${req.auth.uid}`);
+  const devRef = db.doc(`trials/d_${req.auth.uid}`);
   const expireAt = admin.firestore.Timestamp.fromMillis(Date.now() + 365 * DAY);
-  let used = 0;
   await db.runTransaction(async tx => {
-    const [n, d] = await Promise.all([tx.get(netRef), tx.get(devRef)]);
-    used = d.exists ? d.data().count : 0;
-    if (used >= TRIAL_LIFETIME) throw new HttpsError('resource-exhausted', `무료 체험 ${TRIAL_LIFETIME}회를 모두 썼어요. 회원가입하면 바로 이어서 연습할 수 있어요.`);
-    if ((n.exists ? n.data().count : 0) >= TRIAL_NETWORK_LIFETIME) throw new HttpsError('resource-exhausted', '이 네트워크에서 무료 체험을 너무 많이 했어요. 회원가입 후 이용해 주세요.');
-    tx.set(netRef, { count: FieldValue.increment(1), expireAt }, { merge: true });
+    const d = await tx.get(devRef);
+    if ((d.exists ? d.data().count : 0) >= TRIAL_LIFETIME) throw new HttpsError('resource-exhausted', '무료 체험을 모두 이용했어요. 회원가입하면 바로 이어서 연습할 수 있어요.');
     tx.set(devRef, { count: FieldValue.increment(1), expireAt }, { merge: true });
   });
-  return { ok: true, remaining: TRIAL_LIFETIME - used - 1 };
+  return { ok: true };
 });
 
 /* ───────── 면접 7일 패스 (단건 결제) ───────── */

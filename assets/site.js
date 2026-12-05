@@ -132,7 +132,7 @@ function openOnboarding() {
         <button type="button" class="btn btn-primary btn-lg" id="onb-go">1클릭으로 대화 시작</button>
         <a class="btn btn-lg" href="signup.html">바로 회원가입</a>
       </div>
-      <p class="small muted" style="margin:12px 0 0">무료 체험은 텍스트 채팅으로 ${(CFG.trial && CFG.trial.lifetimeMax) || 3}번까지 할 수 있어요. 실시간 음성 대화와 상세 교정 리포트는 구독 회원에게 열려요.
+      <p class="small muted" style="margin:12px 0 0">무료 체험은 텍스트 채팅이에요. 실시간 음성 대화와 상세 교정 리포트는 구독 회원에게 열려요.
         <button type="button" class="btn btn-sm" id="onb-hide" style="margin-left:6px">오늘 하루 보지 않기</button></p>
     </div>`);
   const read = bindTopicPicker($('#modal-body'), 'onb-topic');

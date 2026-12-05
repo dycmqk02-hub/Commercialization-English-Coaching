@@ -138,9 +138,9 @@ export function makeDemo(cfg) {
     trialStart() {
       const max = (cfg.trial && cfg.trial.lifetimeMax) || 3;
       st.trialCount = st.trialCount || 0;
-      if (st.trialCount >= max) throw err('resource-exhausted', `무료 체험 ${max}회를 모두 썼어요. 회원가입하면 바로 이어서 연습할 수 있어요.`);
+      if (st.trialCount >= max) throw err('resource-exhausted', '무료 체험을 모두 이용했어요. 회원가입하면 바로 이어서 연습할 수 있어요.');
       st.trialCount++; save(st);
-      return { ok: true, remaining: max - st.trialCount };
+      return { ok: true };
     },
     deleteAccount() { needMember(); delete st.docs[st.user.uid]; st.user = null; save(st); emit(); return { ok: true }; },
     naverLogin() { throw err('unavailable', '데모 모드에서는 네이버 로그인을 흉내만 내요.'); }
