@@ -1,0 +1,317 @@
+/* Erun's English Coaching — Cloud Functions
+ * 회원가입(만 18세 확인), 토스페이먼츠 자동결제(빌링), 세션 횟수 제한, 무료 체험 제한, 탈퇴
+ *
+ * 비밀값: firebase functions:secrets:set TOSS_SECRET_KEY
+ * 선택 환경변수(functions/.env): ENFORCE_APP_CHECK=false  (App Check 설정 전 테스트할 때만)
+ */
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { setGlobalOptions, logger } = require('firebase-functions/v2');
+const { defineSecret } = require('firebase-functions/params');
+const admin = require('firebase-admin');
+const crypto = require('crypto');
+const PLANS = require('./plans');
+
+admin.initializeApp();
+const db = admin.firestore();
+const { FieldValue } = admin.firestore;
+
+const REGION = 'asia-northeast3'; // 서울 — assets/config.js 의 functionsRegion 과 같아야 해요
+setGlobalOptions({ region: REGION, maxInstances: 10 });
+const TOSS_SECRET = defineSecret('TOSS_SECRET_KEY');
+const APP_CHECK = process.env.ENFORCE_APP_CHECK !== 'false';
+const callOpts = (extra = {}) => ({ enforceAppCheck: APP_CHECK, ...extra });
+
+const MIN = 60 * 1000, DAY = 24 * 60 * MIN;
+const REUSE_MS = 40 * MIN;        // 같은 세션을 40분 안에 다시 열면 새로 차감하지 않음
+const REFUND_MS = 3 * MIN;        // 시작 3분 안에 대화 없이 나가면 차감 취소
+const GRACE_MS = 3 * DAY;         // 결제 실패 후 재시도 기간
+const TRIAL_PER_NETWORK = 3, TRIAL_PER_DEVICE = 1;
+
+/* ───────── 공통 도우미 ───────── */
+const kstDay = (ms = Date.now()) => new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
+function addMonthKst(ms) {
+  // 한국 시간 기준 같은 날짜의 다음 달 (없는 날짜면 그 달 마지막 날)
+  const k = new Date(ms + 9 * 3600 * 1000);
+  const y = k.getUTCFullYear(), m = k.getUTCMonth(), d = k.getUTCDate();
+  const last = new Date(Date.UTC(y, m + 2, 0)).getUTCDate();
+  const t = Date.UTC(y, m + 1, Math.min(d, last), k.getUTCHours(), k.getUTCMinutes(), k.getUTCSeconds());
+  return t - 9 * 3600 * 1000;
+}
+function member(req) {
+  if (!req.auth) throw new HttpsError('unauthenticated', '로그인이 필요해요.');
+  if (req.auth.token.firebase && req.auth.token.firebase.sign_in_provider === 'anonymous')
+    throw new HttpsError('permission-denied', '회원가입 후 이용할 수 있어요.');
+  return req.auth.uid;
+}
+function planOf(id) {
+  const p = PLANS[id];
+  if (!p) throw new HttpsError('invalid-argument', '요금제를 확인해 주세요.');
+  return p;
+}
+async function toss(path, body, method = 'POST', idem) {
+  const auth = Buffer.from(TOSS_SECRET.value() + ':').toString('base64');
+  const res = await fetch('https://api.tosspayments.com' + path, {
+    method,
+    headers: { Authorization: 'Basic ' + auth, 'Content-Type': 'application/json', ...(idem ? { 'Idempotency-Key': idem } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.message || `결제 오류 (${res.status})`);
+    err.tossCode = data.code;
+    throw err;
+  }
+  return data;
+}
+function usageView(sub, usage, now = Date.now()) {
+  const p = PLANS[sub && sub.plan];
+  if (!p) return { remainingToday: 0, remainingCycle: 0 };
+  const u = usage || {};
+  const cycleCount = u.cycleStart === sub.periodStart ? (u.cycleCount || 0) : 0;
+  const dayCount = u.day === kstDay(now) ? (u.dayCount || 0) : 0;
+  const remainingCycle = Math.max(0, p.perCycle - cycleCount);
+  return { remainingToday: Math.max(0, Math.min(p.perDay - dayCount, remainingCycle)), remainingCycle, perDay: p.perDay, perCycle: p.perCycle };
+}
+function canUse(sub, now = Date.now()) {
+  if (!sub) return false;
+  if (sub.status === 'active') return now < sub.periodEnd;
+  if (sub.status === 'past_due') return now < sub.periodEnd + GRACE_MS;
+  return false;
+}
+const ADJ = ['열공하는', '꾸준한', '용감한', '말 잘하는', '부지런한', '호기심 많은', '씩씩한', '차분한', '반짝이는', '성실한'];
+const ANI = ['펭귄', '수달', '여우', '고래', '부엉이', '다람쥐', '판다', '돌고래', '고양이', '사슴'];
+const randomNick = () => `${ADJ[crypto.randomInt(ADJ.length)]} ${ANI[crypto.randomInt(ANI.length)]} ${crypto.randomInt(1000, 10000)}`;
+
+/* ───────── 회원가입: 만 18세 확인 (생년월일은 저장하지 않음) ───────── */
+exports.completeSignup = onCall(callOpts(), async req => {
+  const uid = member(req);
+  const { birth, agreeTerms, agreePrivacy, agreeAge, agreeOverseas, termsVersion } = req.data || {};
+  if (!(agreeTerms && agreePrivacy && agreeAge && agreeOverseas)) throw new HttpsError('invalid-argument', '필수 약관에 모두 동의해 주세요.');
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(birth || ''));
+  if (!m) throw new HttpsError('invalid-argument', '생년월일을 확인해 주세요.');
+  const [y, mo, d] = [+m[1], +m[2], +m[3]];
+  const today = kstDay().split('-').map(Number);
+  let age = today[0] - y;
+  if (today[1] < mo || (today[1] === mo && today[2] < d)) age--;
+  if (y < 1900 || age > 120) throw new HttpsError('invalid-argument', '생년월일을 확인해 주세요.');
+  if (age < 18) {
+    await admin.auth().deleteUser(uid).catch(() => {});
+    throw new HttpsError('permission-denied', '이 서비스는 만 18세 이상만 이용할 수 있어요.');
+  }
+  const ref = db.doc(`users/${uid}`);
+  const now = Date.now();
+  const snap = await ref.get();
+  const consent = { terms: true, privacy: true, age: true, overseas: true, version: String(termsVersion || ''), at: now };
+  if (snap.exists) {
+    await ref.update({ ageVerified: true, ageCheckedAt: now, consent });
+    return { nickname: snap.data().nickname };
+  }
+  const nickname = randomNick();
+  await ref.set({ nickname, ageVerified: true, ageCheckedAt: now, consent, createdAt: now, subscription: { status: 'none' } });
+  return { nickname };
+});
+
+/* ───────── 결제 준비: 토스 결제창에 쓸 무작위 고객 키 ───────── */
+exports.prepareCheckout = onCall(callOpts(), async req => {
+  const uid = member(req);
+  planOf((req.data || {}).plan);
+  const user = await db.doc(`users/${uid}`).get();
+  if (!user.exists || !user.data().ageVerified) throw new HttpsError('failed-precondition', '회원가입을 먼저 마쳐 주세요.');
+  const ref = db.doc(`billing/${uid}`);
+  const b = await ref.get();
+  let customerKey = b.exists && b.data().customerKey;
+  if (!customerKey) { customerKey = 'cus_' + crypto.randomUUID().replace(/-/g, ''); await ref.set({ customerKey, createdAt: Date.now() }, { merge: true }); }
+  return { customerKey };
+});
+
+/* 결제 + 구독 시작/연장 */
+async function chargeAndActivate(uid, planId, billing, startMs) {
+  const p = planOf(planId);
+  const orderId = `erun_${uid.slice(0, 6)}_${Date.now()}`;
+  const pay = await toss(`/v1/billing/${encodeURIComponent(billing.billingKey)}`, {
+    customerKey: billing.customerKey, amount: p.price, orderId,
+    orderName: `Erun's English Coaching ${p.name} 1개월`
+  }, 'POST', orderId);
+  const periodStart = startMs, periodEnd = addMonthKst(startMs);
+  await db.doc(`payments/${orderId}`).set({ uid, plan: p.id, amount: p.price, paymentKey: pay.paymentKey || '', status: pay.status || '', approvedAt: pay.approvedAt || '', createdAt: Date.now() });
+  await db.doc(`users/${uid}`).update({
+    subscription: { status: 'active', plan: p.id, nextPlan: p.id, periodStart, periodEnd, cancelAtPeriodEnd: false, failCount: 0, updatedAt: Date.now() }
+  });
+  return { p, periodStart, periodEnd };
+}
+const ymd = ms => kstDay(ms).replace(/-/g, '.');
+
+/* ───────── 카드 등록(빌링키 발급) + 첫 결제 ───────── */
+exports.issueBilling = onCall(callOpts({ secrets: [TOSS_SECRET] }), async req => {
+  const uid = member(req);
+  const { authKey, customerKey, plan } = req.data || {};
+  const p = planOf(plan);
+  const bref = db.doc(`billing/${uid}`);
+  const b = await bref.get();
+  if (!b.exists || b.data().customerKey !== customerKey || !authKey) throw new HttpsError('permission-denied', '결제 정보가 맞지 않아요. 다시 시도해 주세요.');
+  let issued;
+  try { issued = await toss('/v1/billing/authorizations/issue', { authKey, customerKey }); }
+  catch (e) { throw new HttpsError('aborted', '카드 등록에 실패했어요: ' + e.message); }
+  const num = String((issued.card && issued.card.number) || issued.cardNumber || '');
+  const billing = {
+    customerKey, billingKey: issued.billingKey,
+    cardCompany: issued.cardCompany || '', last4: num.replace(/\D/g, '').slice(-4), updatedAt: Date.now()
+  };
+  await bref.set(billing, { merge: true });
+  const user = (await db.doc(`users/${uid}`).get()).data() || {};
+  const sub = user.subscription || {};
+  const cardLabel = `${billing.cardCompany || '카드'} ${billing.last4 ? '···' + billing.last4 : ''}`.trim();
+  // 이미 이용 중이면 카드만 바꿈
+  if (sub.status === 'active' && Date.now() < sub.periodEnd) {
+    return { planName: planOf(sub.plan).name, amount: 0, cardLabel, periodText: `${ymd(sub.periodStart)} ~ ${ymd(sub.periodEnd)} (카드만 변경)` };
+  }
+  // 결제 실패 상태면 밀린 기간부터, 아니면 지금부터
+  const start = sub.status === 'past_due' ? sub.periodEnd : Date.now();
+  try {
+    const r = await chargeAndActivate(uid, sub.status === 'past_due' ? (sub.nextPlan || p.id) : p.id, billing, start);
+    return { planName: r.p.name, amount: r.p.price, cardLabel, periodText: `${ymd(r.periodStart)} ~ ${ymd(r.periodEnd)}` };
+  } catch (e) {
+    throw new HttpsError('aborted', '결제에 실패했어요: ' + e.message);
+  }
+});
+
+/* ───────── 매일 09:00(한국 시간) 자동결제 갱신 ───────── */
+exports.renewSubscriptions = onSchedule({ schedule: '0 9 * * *', timeZone: 'Asia/Seoul', secrets: [TOSS_SECRET] }, async () => {
+  const now = Date.now();
+  const snap = await db.collection('users').where('subscription.periodEnd', '<=', now).get();
+  for (const doc of snap.docs) {
+    const uid = doc.id, sub = doc.data().subscription || {};
+    if (sub.status !== 'active' && sub.status !== 'past_due') continue;
+    if (sub.cancelAtPeriodEnd) {
+      await doc.ref.update({ 'subscription.status': 'canceled', 'subscription.updatedAt': now });
+      continue;
+    }
+    const b = await db.doc(`billing/${uid}`).get();
+    if (!b.exists || !b.data().billingKey) { await doc.ref.update({ 'subscription.status': 'canceled', 'subscription.updatedAt': now }); continue; }
+    try {
+      await chargeAndActivate(uid, sub.nextPlan || sub.plan, b.data(), sub.periodEnd);
+    } catch (e) {
+      const failCount = (sub.failCount || 0) + 1;
+      logger.warn('renew failed', { uid, failCount, code: e.tossCode });
+      await doc.ref.update({ 'subscription.status': failCount >= 3 ? 'canceled' : 'past_due', 'subscription.failCount': failCount, 'subscription.updatedAt': now });
+    }
+  }
+});
+
+/* ───────── 구독 관리 ───────── */
+exports.cancelSubscription = onCall(callOpts(), async req => {
+  const uid = member(req);
+  await db.doc(`users/${uid}`).update({ 'subscription.cancelAtPeriodEnd': true, 'subscription.updatedAt': Date.now() });
+  return { ok: true };
+});
+exports.resumeSubscription = onCall(callOpts(), async req => {
+  const uid = member(req);
+  await db.doc(`users/${uid}`).update({ 'subscription.cancelAtPeriodEnd': false, 'subscription.updatedAt': Date.now() });
+  return { ok: true };
+});
+exports.changePlan = onCall(callOpts(), async req => {
+  const uid = member(req);
+  const p = planOf((req.data || {}).plan);
+  await db.doc(`users/${uid}`).update({ 'subscription.nextPlan': p.id, 'subscription.updatedAt': Date.now() });
+  return { ok: true };
+});
+
+/* ───────── 세션 횟수 ───────── */
+exports.getUsage = onCall(callOpts(), async req => {
+  const uid = member(req);
+  const u = (await db.doc(`users/${uid}`).get()).data() || {};
+  return usageView(u.subscription, u.usage);
+});
+
+exports.startSession = onCall(callOpts(), async req => {
+  const uid = member(req);
+  const chapterId = String((req.data || {}).chapterId || '').slice(0, 60);
+  const ref = db.doc(`users/${uid}`);
+  return db.runTransaction(async tx => {
+    const now = Date.now();
+    const u = (await tx.get(ref)).data() || {};
+    const sub = u.subscription;
+    if (!canUse(sub, now)) throw new HttpsError('failed-precondition', sub && sub.status === 'active' ? '이용 기간이 끝나 결제를 갱신하는 중이에요. 잠시 뒤 다시 시도해 주세요.' : '구독 중인 요금제가 없어요. 요금제 화면에서 결제해 주세요.');
+    const p = PLANS[sub.plan];
+    let usage = Object.assign({ cycleStart: sub.periodStart, cycleCount: 0, day: kstDay(now), dayCount: 0, open: null }, u.usage || {});
+    if (usage.cycleStart !== sub.periodStart) { usage.cycleStart = sub.periodStart; usage.cycleCount = 0; }
+    if (usage.day !== kstDay(now)) { usage.day = kstDay(now); usage.dayCount = 0; }
+    // 새로고침 등으로 같은 세션을 다시 열면 차감하지 않음
+    if (usage.open && usage.open.chapterId === chapterId && now - usage.open.startedAt < REUSE_MS) {
+      return { sessionId: usage.open.id, reused: true, ...usageView(sub, usage, now) };
+    }
+    if (usage.cycleCount >= p.perCycle) throw new HttpsError('resource-exhausted', `이번 이용 기간의 세션 ${p.perCycle}회를 모두 썼어요. 다음 결제일(${ymd(sub.periodEnd)})에 다시 채워져요.`);
+    if (usage.dayCount >= p.perDay) throw new HttpsError('resource-exhausted', `오늘 이용 가능한 세션(하루 ${p.perDay}회)을 모두 썼어요. 한국 시간 자정에 다시 채워져요.`);
+    usage.cycleCount++; usage.dayCount++;
+    usage.open = { id: crypto.randomUUID(), chapterId, startedAt: now };
+    tx.update(ref, { usage });
+    return { sessionId: usage.open.id, reused: false, ...usageView(sub, usage, now) };
+  });
+});
+
+exports.abortSession = onCall(callOpts(), async req => {
+  const uid = member(req);
+  const { sessionId, spokenTurns } = req.data || {};
+  const ref = db.doc(`users/${uid}`);
+  return db.runTransaction(async tx => {
+    const now = Date.now();
+    const u = (await tx.get(ref)).data() || {};
+    const usage = u.usage || {};
+    if (!usage.open || usage.open.id !== sessionId) return { refunded: false, usage: usageView(u.subscription, usage, now) };
+    let refunded = false;
+    if (now - usage.open.startedAt < REFUND_MS && !(Number(spokenTurns) > 0)) {
+      usage.cycleCount = Math.max(0, (usage.cycleCount || 0) - 1);
+      if (usage.day === kstDay(usage.open.startedAt)) usage.dayCount = Math.max(0, (usage.dayCount || 0) - 1);
+      refunded = true;
+    }
+    usage.open = null;
+    tx.update(ref, { usage });
+    return { refunded, usage: usageView(u.subscription, usage, now) };
+  });
+});
+
+exports.finishSession = onCall(callOpts(), async req => {
+  const uid = member(req);
+  const { sessionId } = req.data || {};
+  const ref = db.doc(`users/${uid}`);
+  const u = (await ref.get()).data() || {};
+  if (u.usage && u.usage.open && u.usage.open.id === sessionId) await ref.update({ 'usage.open': null });
+  return { usage: usageView(u.subscription, u.usage) };
+});
+
+/* ───────── 무료 체험 제한 (가입 불필요) ───────── */
+exports.trialStart = onCall(callOpts(), async req => {
+  if (!req.auth) throw new HttpsError('unauthenticated', '잠시 뒤 다시 시도해 주세요.');
+  const day = kstDay();
+  const fwd = String(req.rawRequest.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const ip = fwd || req.rawRequest.ip || 'unknown';
+  // 네트워크 주소는 원래 값으로 되돌릴 수 없는 해시로만 저장
+  const netId = crypto.createHash('sha256').update(`${ip}|${day}|${process.env.GCLOUD_PROJECT}`).digest('hex').slice(0, 32);
+  const netRef = db.doc(`trials/n_${netId}`), devRef = db.doc(`trials/d_${req.auth.uid}_${day}`);
+  const expireAt = admin.firestore.Timestamp.fromMillis(Date.now() + 7 * DAY);
+  await db.runTransaction(async tx => {
+    const [n, d] = await Promise.all([tx.get(netRef), tx.get(devRef)]);
+    if ((d.exists ? d.data().count : 0) >= TRIAL_PER_DEVICE) throw new HttpsError('resource-exhausted', '오늘 무료 체험을 이미 했어요. 회원가입하면 바로 이어서 연습할 수 있어요.');
+    if ((n.exists ? n.data().count : 0) >= TRIAL_PER_NETWORK) throw new HttpsError('resource-exhausted', '이 네트워크에서 오늘 체험 횟수를 다 썼어요. 내일 다시 오거나 회원가입해 주세요.');
+    tx.set(netRef, { count: FieldValue.increment(1), expireAt }, { merge: true });
+    tx.set(devRef, { count: FieldValue.increment(1), expireAt }, { merge: true });
+  });
+  return { ok: true };
+});
+
+/* ───────── 회원 탈퇴 ───────── */
+exports.deleteAccount = onCall(callOpts({ secrets: [TOSS_SECRET] }), async req => {
+  const uid = member(req);
+  const bref = db.doc(`billing/${uid}`);
+  const b = await bref.get();
+  if (b.exists && b.data().billingKey) {
+    // 토스에 등록된 자동결제 키 삭제 (실패해도 저희 쪽 키는 지워져 더는 결제되지 않아요)
+    await toss(`/v1/billing/${encodeURIComponent(b.data().billingKey)}`, null, 'DELETE').catch(e => logger.warn('billing key delete failed', { uid, msg: e.message }));
+  }
+  await bref.delete();
+  await db.doc(`users/${uid}`).delete();
+  // 결제 기록(payments)은 전자상거래법에 따라 5년 보관 — 이메일 등 개인정보는 들어 있지 않아요
+  await admin.auth().deleteUser(uid);
+  return { ok: true };
+});

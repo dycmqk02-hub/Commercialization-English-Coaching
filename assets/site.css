@@ -1,0 +1,79 @@
+/* 소개·체험·가입·결제·약관 페이지 공통 (style.css 위에 덧붙여 써요) */
+.site-header .main-nav a.cta { background: var(--blue); color: #fff; }
+.site-header .main-nav a.cta:hover { background: var(--blue-dk); }
+
+.page { padding: 36px 0 56px; }
+.page h1 { font-size: 30px; line-height: 1.3; margin: 0 0 10px; }
+.page .lead { font-size: 17px; color: var(--sub); margin: 0 0 24px; }
+.narrow { max-width: 760px; margin: 0 auto; }
+
+/* 소개 페이지 */
+.landing-hero { background: var(--navy); color: #fff; border-radius: 22px; padding: 48px 44px; display: grid; grid-template-columns: 1.3fr 1fr; gap: 32px; align-items: center; }
+.landing-hero h1 { color: #fff; font-size: 36px; }
+.landing-hero p { color: #C7D2FE; font-size: 17px; margin: 0 0 22px; }
+.landing-hero .mini { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.15); border-radius: 16px; padding: 18px 20px; }
+.landing-hero .mini li { margin: 6px 0; color: #E0E7FF; }
+.feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.feature-grid .card h3 { font-size: 17px; margin: 0 0 6px; }
+.feature-grid .card p { margin: 0; color: var(--sub); font-size: 15px; }
+.flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; counter-reset: s; }
+.flow .card { position: relative; padding-top: 44px; }
+.flow .card::before { counter-increment: s; content: counter(s); position: absolute; top: 14px; left: 18px; width: 24px; height: 24px; border-radius: 50%; background: var(--blue); color: #fff; font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+.compare { width: 100%; border-collapse: collapse; background: #fff; border-radius: 14px; overflow: hidden; }
+.compare th, .compare td { padding: 12px 14px; border-bottom: 1px solid var(--line); text-align: left; font-size: 15px; }
+.compare th { background: var(--blue-lt); color: var(--blue-dk); }
+
+/* 요금제 */
+.plans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.plan { border: 2px solid var(--line); }
+.plan.sel { border-color: var(--blue); box-shadow: 0 0 0 4px var(--blue-lt); }
+.plan .price { font-size: 32px; font-weight: 700; margin: 8px 0 2px; }
+.plan .price small { font-size: 15px; color: var(--sub); font-weight: 500; }
+.plan ul { padding-left: 18px; margin: 12px 0 18px; color: var(--sub); }
+.plan li { margin: 4px 0; }
+
+/* 온보딩 팝업 */
+.onb { max-width: 560px; }
+.onb .steps3 { display: flex; gap: 8px; margin: 10px 0 18px; flex-wrap: wrap; }
+.onb .steps3 span { background: var(--blue-lt); color: var(--blue-dk); border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 600; }
+.topic-list { display: grid; gap: 10px; margin: 8px 0 16px; }
+.topic { display: flex; gap: 12px; align-items: flex-start; border: 2px solid var(--line); border-radius: 14px; padding: 12px 14px; cursor: pointer; background: #fff; text-align: left; font: inherit; }
+.topic input { margin-top: 4px; }
+.topic.sel { border-color: var(--blue); background: var(--blue-lt); }
+.topic b { display: block; }
+.topic small { color: var(--sub); }
+
+/* 체험 채팅 */
+.trial-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 18px; align-items: start; }
+.trial-chat { min-height: 420px; max-height: 60vh; }
+.report-bubble h4 { margin: 12px 0 4px; font-size: 15px; color: var(--blue-dk); }
+.report-bubble ul { margin: 0; padding-left: 18px; }
+.report-bubble li { margin: 3px 0; }
+.cta-card { border: 2px solid var(--blue); }
+
+/* 가입·결제 */
+.check-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.check-row:last-child { border-bottom: 0; }
+.check-row input { margin-top: 4px; width: 18px; height: 18px; }
+.check-row a { font-size: 14px; margin-left: auto; white-space: nowrap; }
+.gbtn { display: inline-flex; align-items: center; gap: 10px; background: #fff; border: 1px solid #D1D5DB; border-radius: 12px; padding: 12px 18px; font-weight: 600; font-size: 16px; cursor: pointer; }
+.gbtn:hover { background: #F9FAFB; }
+.gbtn svg { width: 20px; height: 20px; }
+.done-box { text-align: center; padding: 30px 20px; }
+
+/* 약관 */
+.legal h2 { font-size: 19px; margin: 28px 0 8px; }
+.legal h3 { font-size: 16px; margin: 18px 0 6px; }
+.legal p, .legal li { color: #1F2937; line-height: 1.75; font-size: 15px; }
+.legal .draft { background: #FEF3C7; color: #92400E; border-radius: 10px; padding: 10px 14px; font-size: 14px; }
+.legal table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.legal th, .legal td { border: 1px solid var(--line); padding: 8px 10px; font-size: 14px; text-align: left; vertical-align: top; }
+.legal th { background: var(--blue-lt); }
+
+.setup-banner { background: #FEF3C7; color: #92400E; text-align: center; padding: 8px 12px; font-size: 14px; }
+
+@media (max-width: 860px) {
+  .landing-hero { grid-template-columns: 1fr; padding: 32px 24px; }
+  .feature-grid, .flow, .plans { grid-template-columns: 1fr; }
+  .trial-wrap { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>결제 실패 — Erun's English Coaching</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+  <main class="wrap page"><div class="narrow" id="root"></div></main>
+  <footer class="site-footer" id="site-footer"></footer>
+  <div id="modal" class="modal" hidden><div class="modal-backdrop" data-close></div><div class="modal-box" role="dialog" aria-modal="true"><button type="button" class="modal-x" data-close aria-label="닫기">×</button><div id="modal-body"></div></div></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="assets/config.js"></script>
+  <script type="module" src="assets/fb.js"></script>
+  <script src="assets/site.js"></script>
+  <script>
+renderChrome('pricing');
+const q = new URLSearchParams(location.search);
+$('#root').innerHTML = `<div class="card done-box"><div style="font-size:44px">⚠️</div><h1 style="font-size:24px">카드 등록이 완료되지 않았어요</h1>
+  <p class="lead">${esc(q.get('message') || '결제창이 닫혔거나 카드 인증에 실패했어요.')}</p>
+  <p class="small muted">${esc(q.get('code') || '')}</p>
+  <div class="btn-row" style="justify-content:center"><a class="btn btn-primary" href="pricing.html">요금제로 돌아가기</a></div></div>`;
+  </script>
+</body>
+</html>
