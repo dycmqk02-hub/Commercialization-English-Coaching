@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>네이버 로그인 — Erun's English Coaching</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+  <main class="wrap page"><div class="narrow" id="root"></div></main>
+  <footer class="site-footer" id="site-footer"></footer>
+  <div id="modal" class="modal" hidden><div class="modal-backdrop" data-close></div><div class="modal-box" role="dialog" aria-modal="true"><button type="button" class="modal-x" data-close aria-label="닫기">×</button><div id="modal-body"></div></div></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="assets/config.js"></script>
+  <script type="module" src="assets/fb.js"></script>
+  <script src="assets/site.js"></script>
+  <script>
+renderChrome('signup');
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const root = $('#root');
+  root.innerHTML = '<div class="card done-box"><span class="spinner"></span> 네이버 로그인을 마무리하는 중…</div>';
+  try {
+    if (q.get('error')) throw new Error(q.get('error_description') || '네이버 로그인이 취소됐어요.');
+    if (!q.get('code') || q.get('state') !== sessionStorage.getItem('erun_naver_state')) throw new Error('로그인 요청이 맞지 않아요. 다시 시도해 주세요.');
+    sessionStorage.removeItem('erun_naver_state');
+    await waitFB();
+    const r = await window.FB.call('naverLogin', { code: q.get('code'), state: q.get('state') });
+    await window.FB.signInWithToken(r.token);
+    location.replace('signup.html?after=naver');
+  } catch (e) {
+    root.innerHTML = `<div class="card done-box"><h1 style="font-size:22px">네이버 로그인에 실패했어요</h1><p class="lead">${esc(e.message)}</p>
+      <div class="btn-row" style="justify-content:center"><a class="btn btn-primary" href="signup.html">다시 시도</a></div></div>`;
+  }
+})();
+  </script>
+</body>
+</html>

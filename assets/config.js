@@ -19,16 +19,21 @@ window.APP_CONFIG = {
   // 토스페이먼츠 › 개발자센터 › API 키 › 클라이언트 키 (자동결제 계약 후 라이브 키로 교체)
   tossClientKey: '',
 
+  // 로그인 수단 — 콘솔 설정을 마친 것만 true 로 바꿔요 (README 참고)
+  loginProviders: { google: true, kakao: false, naver: false, apple: false, facebook: false },
+  // 네이버 로그인용 Client ID (공개값). Client Secret 은 서버 비밀값(NAVER_CLIENT_SECRET)에만 넣어요.
+  naverClientId: '',
+
   models: {
     text: 'gemini-3.8-flash',      // 대화·교정·채점
     lite: 'gemini-3.5-flash-lite'  // 챕터 자료·힌트·해석·체험 대화
   },
 
-  // 요금제 — functions/plans.js 와 반드시 같은 값으로 맞춰요. (가격은 확정 전 임시값)
+  // 요금제 — functions/plans.js 와 반드시 같은 값으로 맞춰요.
   plans: [
-    { id: 'daily', name: 'Daily', ko: '데일리', price: 24900, perDay: 1, perCycle: 31,
+    { id: 'daily', name: 'Daily', ko: '데일리', price: 60000, perDay: 1, perCycle: 31,
       dsc: '하루 1회 · 매일 꾸준히 30분', badge: '꾸준히' },
-    { id: 'flex', name: 'Flex', ko: '플렉스', price: 24900, perDay: 3, perCycle: 25,
+    { id: 'flex', name: 'Flex', ko: '플렉스', price: 60000, perDay: 3, perCycle: 25,
       dsc: '하루 최대 3회 · 한 달 25회', badge: '몰아서' }
   ],
 

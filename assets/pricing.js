@@ -19,7 +19,8 @@ function planCards(current) {
       <div class="muted">${esc(p.dsc)}</div>
       <ul>
         <li>30분 코칭 세션 ${p.perDay === 1 ? '<strong>하루 1회</strong> (한 달 최대 ' + p.perCycle + '회)' : `<strong>하루 최대 ${p.perDay}회, 한 달 ${p.perCycle}회</strong>`}</li>
-        <li>음성 대화 · 녹음 기반 발음·억양 채점</li>
+        <li><strong>실시간 음성 대화</strong> · 녹음 기반 발음·억양 채점</li>
+        <li>내 목소리 녹음 바로 내려받기</li>
         <li>내 직업 맞춤 20개 챕터 + 180개 기본 챕터</li>
         <li>상세 리포트 (PDF 저장)</li>
       </ul>
@@ -59,6 +60,7 @@ async function render() {
         <div class="btn-row" style="margin-top:12px">
           <a class="btn btn-primary" href="app.html">학습하러 가기</a>
           ${sub.cancelAtPeriodEnd ? '<button type="button" class="btn" id="resume">해지 취소</button>' : '<button type="button" class="btn" id="cancel">구독 해지</button>'}
+          <button type="button" class="btn" id="refund">환불 요청</button>
           ${sub.status === 'past_due' ? '<button type="button" class="btn btn-dark" data-plan="' + sub.plan + '" data-recard="1">카드 다시 등록</button>' : ''}
         </div></div>` : ''}
     ${planCards(active ? sub.plan : null)}
@@ -68,8 +70,35 @@ async function render() {
     if (!confirm('구독을 해지할까요? 이번 이용 기간이 끝날 때까지는 계속 이용할 수 있어요.')) return;
     try { await window.FB.call('cancelSubscription', {}); toast('해지가 예약됐어요.'); render(); } catch (e) { toast(e.message); }
   });
+  const rf = $('#refund'); if (rf) rf.addEventListener('click', refundFlow);
   const r = $('#resume'); if (r) r.addEventListener('click', async () => {
     try { await window.FB.call('resumeSubscription', {}); toast('해지 예약을 취소했어요.'); render(); } catch (e) { toast(e.message); }
+  });
+}
+
+/* 환불: 예상 금액을 먼저 보여 주고 확인을 받음 */
+async function refundFlow() {
+  openModal('<p><span class="spinner"></span> 환불 금액을 계산하는 중…</p>');
+  let r;
+  try { r = await window.FB.call('refundPreview', {}); }
+  catch (e) { openModal(`<p class="notice">${esc(e.message)}</p>`); return; }
+  if (!r.eligible) {
+    openModal(`<h2 id="modal-title" style="font-size:20px">환불할 수 없어요</h2><p>${esc(r.reason)}</p>
+      <p class="small muted">환불 기준은 <a href="terms.html#refund">이용약관 제5조</a>에 있어요. 해지만 하면 남은 기간까지 이용할 수 있어요.</p>
+      <div class="btn-row"><button type="button" class="btn" data-close>닫기</button></div>`);
+    return;
+  }
+  const detail = r.used === 0 ? '이번 이용 기간에 세션을 사용하지 않아 <strong>전액</strong> 환불돼요.'
+    : `사용 ${r.used}회 × 2,000원 = ${won(r.usedAmt)} / 경과 ${r.elapsedDays}일 ÷ ${r.periodDays}일 = ${won(r.elapsedAmt)}<br>큰 금액 <strong>${won(r.deduct)}</strong>을 빼고 환불해요.`;
+  openModal(`<h2 id="modal-title" style="font-size:20px">환불 예상 금액</h2>
+    <div class="price" style="font-size:30px;font-weight:700;margin:8px 0">${won(r.refund)} <small class="muted" style="font-size:14px">/ 결제 ${won(r.price)}</small></div>
+    <p class="small">${detail}</p>
+    <p class="notice">환불하면 구독이 <strong>바로 끝나고</strong> 더는 세션을 이용할 수 없어요.</p>
+    <div class="btn-row" style="margin-top:14px"><button type="button" class="btn btn-dark" id="rf-go">${won(r.refund)} 환불받기</button><button type="button" class="btn" data-close>취소</button></div>`);
+  $('#rf-go').addEventListener('click', async e => {
+    const b = e.currentTarget; b.disabled = true; b.innerHTML = '<span class="spinner"></span> 처리 중…';
+    try { const x = await window.FB.call('requestRefund', {}); closeModal(); toast(`${won(x.refund)} 환불을 요청했어요. 카드사에 따라 3~7영업일 걸려요.`, 7000); render(); }
+    catch (err) { toast(err.message, 7000); b.disabled = false; b.textContent = '다시 시도'; }
   });
 }
 

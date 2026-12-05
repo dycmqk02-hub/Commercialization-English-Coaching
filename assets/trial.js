@@ -118,7 +118,7 @@ function chatView() {
           <button type="button" class="btn" id="auto" aria-pressed="true">자동 읽어주기 켬</button>
           <button type="button" class="btn btn-dark" id="end">대화 끝내고 리포트 받기</button>
         </div>
-        <div class="card small muted">구독 회원은 마이크로 말하는 음성 대화 15분과 녹음 기반 발음 채점을 이용해요.</div>
+        <div class="card small muted">무료 체험은 텍스트 채팅이에요. <strong>실시간 음성 대화</strong> 15분과 녹음 기반 발음 채점은 구독 회원에게 열려요.</div>
       </aside>
     </div>`;
   draw();
@@ -229,7 +229,7 @@ function showCta() {
   side.insertAdjacentHTML('afterbegin', `
     <div class="card cta-card">
       <h3 style="font-size:17px;margin:0 0 6px">마음에 드셨나요?</h3>
-      <p class="small muted" style="margin:0 0 12px">가입하면 음성 대화 15분, 녹음 기반 발음 채점, 내 직업 맞춤 20개 챕터를 이용할 수 있어요.</p>
+      <p class="small muted" style="margin:0 0 12px">가입하면 실시간 음성 대화 15분, 녹음 기반 발음 채점, 내 직업 맞춤 20개 챕터를 이용할 수 있어요.</p>
       <div class="btn-row" style="flex-direction:column">
         <a class="btn btn-primary btn-lg" href="signup.html?from=trial">회원가입하고 계속하기</a>
         <a class="btn" href="pricing.html">요금제 보기</a>

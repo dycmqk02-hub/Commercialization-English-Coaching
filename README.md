@@ -44,7 +44,14 @@
    firebase deploy --only functions,firestore:rules
    ```
    App Check 설정 전에 잠깐 테스트하려면 `functions/.env`에 `ENFORCE_APP_CHECK=false` (출시 전 반드시 삭제)
-4. **요금** — `assets/config.js`의 `plans`와 `functions/plans.js`를 같은 값으로 수정 후 둘 다 배포
+4. **요금** — 현재 두 요금제 모두 월 60,000원. 바꿀 때는 `assets/config.js`의 `plans`와 `functions/plans.js`를 같은 값으로 수정 후 둘 다 배포
+5. **비용 방어** — Google Cloud 결제 → 예산 및 알림에서 월 예산 알림(50%·90%·100%) 설정, AI Logic 사용자별 분당 한도 20회 유지
+6. **로그인 수단 추가** (설정 후 `assets/config.js`의 `loginProviders`에서 true로)
+   - Google: Authentication에서 사용 설정만 하면 됨
+   - 카카오: Authentication을 **Identity Platform으로 업그레이드** → 새 제공업체 → OpenID Connect, 제공업체 ID `oidc.kakao`, 발급자 `https://kauth.kakao.com`, 클라이언트 ID = 카카오 REST API 키, 시크릿 = 카카오 Client Secret. 카카오 개발자 콘솔에서 OpenID Connect 활성화, Redirect URI에 `https://<프로젝트ID>.firebaseapp.com/__/auth/handler` 등록, 동의 항목은 최소(닉네임 등 선택 항목 끄기)
+   - 네이버: Firebase 기본 지원이 아니라 서버 토큰 방식. 네이버 개발자센터에 애플리케이션 등록(Callback URL: `https://dycmqk02-hub.github.io/Commercialization-English-Coaching/naver-callback.html`), `functions/.env`에 `NAVER_CLIENT_ID=...`, `firebase functions:secrets:set NAVER_CLIENT_SECRET`, `assets/config.js`의 `naverClientId`에 Client ID
+   - Apple: Apple Developer Program(연 $99) 가입 후 Services ID 등록 → Authentication에서 Apple 사용 설정 (이메일 가리기 지원)
+   - Facebook: Meta 개발자 앱 생성 후 Authentication에서 Facebook 사용 설정 (인스타그램 계정 로그인은 Meta가 제공하지 않아 대신 사용)
 
 ## 세션 횟수 규칙
 
@@ -52,5 +59,15 @@
 - "30분 세션 시작"을 누를 때 차감. 시작 3분 안에 대화 없이 나가면 복구. 같은 챕터를 40분 안에 다시 열면 차감 안 함.
 - 하루 = 한국 시간 자정 기준, 이용 기간 = 결제일부터 1개월. 남은 횟수 이월 없음.
 - 자동결제: 매일 09:00(한국 시간) 만료된 구독을 갱신. 실패 시 3일간 재시도(그동안 남은 횟수 이용 가능) 후 해지.
+
+## 환불 규칙 (functions `computeRefund`)
+
+- 미사용: 전액 / 사용: 결제액 − max(사용 세션 수 × 2,000원, 월 요금 × 경과일수 ÷ 기간일수) / 남은 기간 7일 미만: 환불 불가
+- 요금제 화면에서 예상 금액 확인 후 바로 요청 → 토스 결제 취소 API로 부분/전액 취소, 구독 즉시 종료
+
+## 내 목소리 녹음
+
+- 세션 중 대화(15분)와 발음 연습 녹음을 **브라우저 안에서만** 만들고, 결과 화면에서 즉시 내려받기. 서버 업로드·보관 없음.
+- 결과 화면을 떠나거나 새로고침하면 사라짐 (떠날 때 경고 표시).
 
 Copyright © 2026 Erun Education Inc. All rights reserved.

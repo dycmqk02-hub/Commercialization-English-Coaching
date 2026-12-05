@@ -19,6 +19,7 @@ const { FieldValue } = admin.firestore;
 const REGION = 'asia-northeast3'; // 서울 — assets/config.js 의 functionsRegion 과 같아야 해요
 setGlobalOptions({ region: REGION, maxInstances: 10 });
 const TOSS_SECRET = defineSecret('TOSS_SECRET_KEY');
+const NAVER_SECRET = defineSecret('NAVER_CLIENT_SECRET'); // 네이버 로그인을 켤 때만 필요
 const APP_CHECK = process.env.ENFORCE_APP_CHECK !== 'false';
 const callOpts = (extra = {}) => ({ enforceAppCheck: APP_CHECK, ...extra });
 
@@ -112,6 +113,25 @@ exports.completeSignup = onCall(callOpts(), async req => {
   return { nickname };
 });
 
+/* ───────── 네이버 로그인 (Firebase 기본 지원이 아니라 서버에서 로그인 토큰을 만들어 줌) ─────────
+ * 네이버에서 받은 고유 ID는 해시로 바꿔 UID로만 쓰고, 이름·이메일 등은 요청하지 않아요.
+ * 환경변수(functions/.env): NAVER_CLIENT_ID=... / 비밀값: NAVER_CLIENT_SECRET */
+exports.naverLogin = onCall(callOpts({ secrets: [NAVER_SECRET] }), async req => {
+  const { code, state } = req.data || {};
+  const id = process.env.NAVER_CLIENT_ID;
+  if (!id) throw new HttpsError('failed-precondition', '네이버 로그인 준비 중이에요.');
+  if (!code || !state) throw new HttpsError('invalid-argument', '로그인 정보가 없어요.');
+  const tq = new URLSearchParams({ grant_type: 'authorization_code', client_id: id, client_secret: NAVER_SECRET.value(), code, state });
+  const tok = await (await fetch('https://nid.naver.com/oauth2.0/token?' + tq)).json().catch(() => ({}));
+  if (!tok.access_token) throw new HttpsError('unauthenticated', '네이버 로그인 확인에 실패했어요.');
+  const me = await (await fetch('https://openapi.naver.com/v1/nid/me', { headers: { Authorization: 'Bearer ' + tok.access_token } })).json().catch(() => ({}));
+  const nid = me && me.response && me.response.id;
+  if (!nid) throw new HttpsError('unauthenticated', '네이버 계정 정보를 확인하지 못했어요.');
+  const uid = 'naver_' + crypto.createHash('sha256').update('naver:' + nid).digest('hex').slice(0, 28);
+  const token = await admin.auth().createCustomToken(uid, { provider: 'naver' });
+  return { token };
+});
+
 /* ───────── 결제 준비: 토스 결제창에 쓸 무작위 고객 키 ───────── */
 exports.prepareCheckout = onCall(callOpts(), async req => {
   const uid = member(req);
@@ -134,7 +154,8 @@ async function chargeAndActivate(uid, planId, billing, startMs) {
     orderName: `Erun's English Coaching ${p.name} 1개월`
   }, 'POST', orderId);
   const periodStart = startMs, periodEnd = addMonthKst(startMs);
-  await db.doc(`payments/${orderId}`).set({ uid, plan: p.id, amount: p.price, paymentKey: pay.paymentKey || '', status: pay.status || '', approvedAt: pay.approvedAt || '', createdAt: Date.now() });
+  await db.doc(`payments/${orderId}`).set({ uid, plan: p.id, amount: p.price, paymentKey: pay.paymentKey || '', status: pay.status || '', approvedAt: pay.approvedAt || '', periodStart, periodEnd, createdAt: Date.now() });
+  await db.doc(`billing/${uid}`).set({ lastPayment: { orderId, paymentKey: pay.paymentKey || '', amount: p.price, periodStart, periodEnd, refunded: false } }, { merge: true });
   await db.doc(`users/${uid}`).update({
     subscription: { status: 'active', plan: p.id, nextPlan: p.id, periodStart, periodEnd, cancelAtPeriodEnd: false, failCount: 0, updatedAt: Date.now() }
   });
@@ -215,6 +236,51 @@ exports.changePlan = onCall(callOpts(), async req => {
   const p = planOf((req.data || {}).plan);
   await db.doc(`users/${uid}`).update({ 'subscription.nextPlan': p.id, 'subscription.updatedAt': Date.now() });
   return { ok: true };
+});
+
+/* ───────── 환불 ─────────
+ * 미사용: 전액 / 사용: 결제액 - max(사용 세션 수 × 월요금/30, 월요금 × 경과일수/기간일수) / 남은 기간 7일 미만: 불가 */
+function computeRefund(sub, usage, last, now = Date.now()) {
+  const no = reason => ({ eligible: false, reason });
+  if (!sub || !['active', 'past_due'].includes(sub.status)) return no('환불할 수 있는 구독이 없어요.');
+  if (!last || last.refunded || last.periodStart !== sub.periodStart) return no('이번 이용 기간의 결제 기록을 찾지 못했어요. 고객센터로 문의해 주세요.');
+  const remainingDays = Math.ceil((sub.periodEnd - now) / DAY);
+  if (remainingDays < 7) return no(`이용 기간이 ${Math.max(0, remainingDays)}일 남아 환불할 수 없어요. (남은 기간 7일 미만 환불 불가)`);
+  const price = last.amount;
+  const used = usage && usage.cycleStart === sub.periodStart ? (usage.cycleCount || 0) : 0;
+  const periodDays = Math.max(1, Math.round((sub.periodEnd - sub.periodStart) / DAY));
+  const elapsedDays = Math.min(periodDays, Math.floor((now - sub.periodStart) / DAY) + 1);
+  if (used === 0) return { eligible: true, refund: price, price, used, elapsedDays, periodDays, usedAmt: 0, elapsedAmt: 0, deduct: 0, rule: '미사용 전액 환불' };
+  const usedAmt = used * Math.round(price / 30);
+  const elapsedAmt = Math.round(price * elapsedDays / periodDays);
+  const deduct = Math.max(usedAmt, elapsedAmt);
+  const refund = Math.max(0, Math.floor(price - deduct));
+  if (refund <= 0) return no('사용분과 경과분을 빼면 환불할 금액이 없어요.');
+  return { eligible: true, refund, price, used, elapsedDays, periodDays, usedAmt, elapsedAmt, deduct, rule: usedAmt >= elapsedAmt ? '사용분 공제' : '경과분 공제' };
+}
+exports.refundPreview = onCall(callOpts(), async req => {
+  const uid = member(req);
+  const [u, b] = await Promise.all([db.doc(`users/${uid}`).get(), db.doc(`billing/${uid}`).get()]);
+  const ud = u.data() || {};
+  return computeRefund(ud.subscription, ud.usage, b.exists ? b.data().lastPayment : null);
+});
+exports.requestRefund = onCall(callOpts({ secrets: [TOSS_SECRET] }), async req => {
+  const uid = member(req);
+  const uref = db.doc(`users/${uid}`), bref = db.doc(`billing/${uid}`);
+  const [u, b] = await Promise.all([uref.get(), bref.get()]);
+  const ud = u.data() || {}, last = b.exists ? b.data().lastPayment : null;
+  const r = computeRefund(ud.subscription, ud.usage, last);
+  if (!r.eligible) throw new HttpsError('failed-precondition', r.reason);
+  try {
+    await toss(`/v1/payments/${encodeURIComponent(last.paymentKey)}/cancel`, { cancelReason: '고객 요청 환불', cancelAmount: r.refund }, 'POST', `refund_${last.orderId}`);
+  } catch (e) {
+    throw new HttpsError('aborted', '환불 처리에 실패했어요: ' + e.message);
+  }
+  const now = Date.now();
+  await uref.update({ 'subscription.status': 'refunded', 'subscription.cancelAtPeriodEnd': true, 'subscription.periodEnd': now, 'subscription.updatedAt': now, 'usage.open': null });
+  await bref.update({ 'lastPayment.refunded': true, 'lastPayment.refundAmount': r.refund, 'lastPayment.refundedAt': now });
+  await db.doc(`payments/${last.orderId}`).update({ refundAmount: r.refund, refundedAt: now }).catch(() => {});
+  return { refund: r.refund };
 });
 
 /* ───────── 세션 횟수 ───────── */

@@ -381,6 +381,7 @@ class Recorder {
     await this.stopped;
     this.stream.getTracks().forEach(t => t.stop());
     const blob = new Blob(this.chunks, { type: this.rec.mimeType || 'audio/webm' });
+    this.lastBlob = blob; // 원본 녹음 (내려받기용)
     return blobToWavBase64(blob);
   }
 }
@@ -448,8 +449,53 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal
 let S = null; // 진행 중인 세션
 const routes = { home: viewHome, learn: viewLearn, score: viewScore, settings: viewSettings, session: viewSession, result: viewResult };
 
+/* ───────────────────────── 내 목소리 녹음 (즉시 내려받기 전용, 서버에 보관 안 함) ───────────────────────── */
+let LAST_REC = null; // { recordId, files: [{ name, blob }], downloaded: Set }
+function recAdd(name, blob) {
+  if (!S || !blob || !blob.size) return;
+  S.recFiles = S.recFiles || [];
+  S.recFiles.push({ name, blob });
+}
+const recExt = blob => /ogg/.test(blob.type) ? 'ogg' : /mp4|aac/.test(blob.type) ? 'm4a' : 'webm';
+async function convRecStart() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const rec = new MediaRecorder(stream);
+    const chunks = [];
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    const stopped = new Promise(res => { rec.onstop = res; });
+    rec.start(1000);
+    S.convRec = { stream, rec, chunks, stopped };
+  } catch { /* 녹음을 못 해도 세션은 계속 */ }
+}
+async function convRecStop() {
+  const c = S && S.convRec; if (!c) return;
+  S.convRec = null;
+  try { if (c.rec.state !== 'inactive') c.rec.stop(); await c.stopped; } catch { /* ignore */ }
+  c.stream.getTracks().forEach(t => t.stop());
+  const blob = new Blob(c.chunks, { type: c.rec.mimeType || 'audio/webm' });
+  recAdd(`erun_대화녹음_${kstStamp()}.${recExt(blob)}`, blob);
+}
+const kstStamp = () => { const d = new Date(); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`; };
+function recDownload(f) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(f.blob); a.download = f.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+window.addEventListener('beforeunload', e => {
+  if (LAST_REC && LAST_REC.downloaded.size < LAST_REC.files.length) { e.preventDefault(); e.returnValue = ''; }
+});
+
 function navigate() {
   const route = (location.hash.replace(/^#\//, '') || 'home').split('/')[0];
+  // 받지 않은 녹음이 있으면 경고 (떠나면 다시 받을 수 없음)
+  if (LAST_REC && route !== 'result' && LAST_REC.downloaded.size < LAST_REC.files.length) {
+    if (!confirm('아직 내려받지 않은 녹음이 있어요.\n이 화면을 떠나면 녹음은 삭제되어 다시 받을 수 없어요. 그래도 떠날까요?')) {
+      history.replaceState(null, '', '#/result/' + LAST_REC.recordId);
+      return;
+    }
+    LAST_REC = null;
+  } else if (LAST_REC && route !== 'result') LAST_REC = null;
   if (S && S.active && route !== 'session' && route !== 'result') {
     if (!confirm('진행 중인 세션을 그만둘까요? 지금까지의 내용은 저장되지 않아요.')) {
       history.replaceState(null, '', '#/session');
@@ -679,6 +725,7 @@ function categoryCards(levelId) {
 const FAQ = [
   ['어떻게 진행되나요?', '챕터를 고르면 30분 세션이 시작돼요. ① 대화 15분: 마이크 버튼을 누르고 영어로 말한 뒤 다시 누르면 Erun이 미국식 영어로 답해요. ② 교정 10분: 내가 한 문장의 문법을 고치고, 문장을 읽으면 Gemini가 단어별로 발음을 평가해요. ③ 퀴즈 5분: 대화 퀴즈(10점), 객관식(5점), 주관식(5점).'],
   ['내 대화는 어디로 가나요?', '대화와 발음 녹음은 AI 처리를 위해 Google Gemini(유료 등급)로 보내지고, Google의 AI 학습에는 쓰이지 않아요. 저희 서버에는 대화와 녹음을 저장하지 않으며, 점수와 리포트는 이 기기의 브라우저에만 저장돼요. 그래도 실명, 회사·고객사 이름, 실제 금액은 말하지 마세요.'],
+  ['내 목소리 녹음은 어떻게 받나요?', '세션 중 내 목소리(대화 15분, 발음 연습)를 이 기기에서만 녹음해요. 세션을 마치면 결과 화면에서 바로 내려받을 수 있어요. 녹음은 서버에 저장하지 않아서 결과 화면을 떠나거나 새로고침하면 사라지고 다시 받을 수 없어요.'],
   ['세션 횟수는 어떻게 세나요?', '"30분 세션 시작"을 누를 때 1회가 차감돼요. 시작 후 3분 안에 대화 없이 나가면 차감이 취소되고, 같은 세션을 40분 안에 다시 열면 새로 차감하지 않아요. 하루 횟수는 한국 시간 자정에, 기간 횟수는 매달 결제일에 새로 채워져요.'],
   ['결과 리포트는 어떻게 받나요?', '결과 화면에서 리포트를 복사하거나, PDF 또는 텍스트 파일로 저장할 수 있어요.'],
   ['Business English 챕터는 어떻게 만들어지나요?', '설정 › 내 직업·업무 분야에 하는 일을 적고 "저장하고 맞춤 챕터 만들기"를 누르면, Gemini가 그 일에 맞는 20개 챕터(레벨별 3단계)를 만들어 이 브라우저에 저장해요. 대학생이라고 적으면 과정 이름이 Academic English로 바뀌고 전공에 맞는 수업·과제·발표 챕터가 만들어지며, Small Talk 상대도 대학 친구가 돼요. 이 앱은 만 18세 이상만 쓸 수 있어요.'],
@@ -904,6 +951,7 @@ function endSession(completed) {
   if (S.timer) S.timer.stop();
   if (S.listener) S.listener.abort();
   if (S.recorder) { try { S.recorder.stop(); } catch { /* ignore */ } }
+  if (S.convRec) { try { S.convRec.rec.stop(); S.convRec.stream.getTracks().forEach(t => t.stop()); } catch { /* ignore */ } S.convRec = null; }
   stopSpeaking();
 }
 
@@ -1025,6 +1073,7 @@ function renderTalk(root) {
   $('#to-fix').addEventListener('click', () => goFix());
 
   if (!S.talkStarted) {
+    convRecStart();
     S.talkStarted = true;
     setTimer(DB.settings.convMin, () => {
       toast('대화 시간이 끝났어요. 교정으로 넘어갑니다.');
@@ -1166,6 +1215,7 @@ async function showHint() {
 
 /* 2) 교정 */
 async function goFix() {
+  await convRecStop();
   if (!S || S.phase !== 'talk') return;
   S.listener.abort(); stopSpeaking();
   if (S.keyHandler) document.removeEventListener('keydown', S.keyHandler);
@@ -1343,7 +1393,9 @@ function renderPron() {
     }
     b.disabled = true; st.innerHTML = '<span class="spinner"></span> 발음을 평가하는 중…';
     try {
-      const audio = await S.recorder.stop(); S.recorder = null;
+      const recObj = S.recorder;
+      const audio = await recObj.stop(); S.recorder = null;
+      recAdd(`erun_발음연습${S.pronIdx + 1}_${p.first ? '따라말하기' : '처음'}_${kstStamp()}.${recExt(recObj.lastBlob || new Blob())}`, recObj.lastBlob);
       if (!audio || audio.seconds < 0.6) throw new Error('녹음이 너무 짧아요. 다시 해주세요.');
       const r = await evaluatePron(p.sentence, audio);
       const clean = {
@@ -1569,6 +1621,7 @@ Return JSON only: {"meaning":0-2,"grammar":0-2,"target_used":0-1,"corrected":"co
 
 /* ───────────────────────── 결과 ───────────────────────── */
 function finishSession() {
+  window.__pendingRec = (S.recFiles || []).slice();
   const sc = S.scores;
   // 교정 단계에서 발음이 약했던 단어를 모두 모음 (처음 녹음과 따라 말한 녹음 둘 다 반영)
   const pronMap = new Map();
@@ -1612,6 +1665,8 @@ function finishSession() {
   DB.sessions.push(rec); DB.save();
   endSession(true);
   S = null;
+  if (window.__pendingRec && window.__pendingRec.length) LAST_REC = { recordId: rec.id, files: window.__pendingRec, downloaded: new Set() };
+  window.__pendingRec = null;
   location.hash = '#/result/' + rec.id;
 }
 
@@ -1712,6 +1767,21 @@ function reportText(r) {
   return L.join('\n');
 }
 
+function recCardHtml(r) {
+  if (!LAST_REC || LAST_REC.recordId !== r.id) {
+    return `<p class="small muted" style="margin:14px 0 0">🎙️ 내 목소리 녹음은 세션을 마친 직후 이 화면에서만 내려받을 수 있어요. (서버에 보관하지 않아요)</p>`;
+  }
+  const size = b => b.size > 1048576 ? (b.size / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(b.size / 1024)) + 'KB';
+  return `<section class="card" style="margin-top:18px;border:2px solid var(--amber)">
+    <h2 style="font-size:17px;margin:0 0 6px">🎙️ 내 목소리 녹음 내려받기</h2>
+    <p class="notice" style="margin:0 0 12px"><strong>지금 바로 받으세요.</strong> 녹음은 서버에 저장하지 않아서, 이 화면을 떠나거나 새로고침하면 사라지고 <strong>다시 받을 수 없어요.</strong></p>
+    <ul class="item-list">${LAST_REC.files.map((f, i) => `<li style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <span>${esc(f.name)} <span class="small muted">${size(f.blob)}</span></span>
+      <button type="button" class="btn btn-sm ${LAST_REC.downloaded.has(i) ? '' : 'btn-primary'}" data-recdl="${i}">${LAST_REC.downloaded.has(i) ? '받음 ✓' : '내려받기'}</button></li>`).join('')}</ul>
+    <div class="btn-row" style="margin-top:10px"><button type="button" class="btn btn-dark" id="rec-all">모두 내려받기 (${LAST_REC.files.length}개)</button></div>
+  </section>`;
+}
+
 function viewResult(root) {
   const id = location.hash.split('/')[2];
   const r = DB.sessions.find(s => s.id === id) || DB.sessions[DB.sessions.length - 1];
@@ -1730,6 +1800,7 @@ function viewResult(root) {
       <div><div style="opacity:.9">오늘 점수</div><div class="big">${r.total}<small>/20</small></div></div>
       <div class="sub"><span>대화 ${r.conv}/10</span><span>객관식 ${r.mc}/5</span><span>주관식 ${r.short}/5</span></div>
     </section>
+    ${recCardHtml(r)}
     <div class="grid-2" style="margin-top:18px;align-items:start">
       <section class="card">
         <div class="segment" role="tablist" aria-label="오늘의 정리" style="margin-bottom:14px">
@@ -1742,7 +1813,7 @@ function viewResult(root) {
       </section>
       <section class="card">
         <h2 style="font-size:17px;margin-bottom:10px">리포트</h2>
-        <p class="muted small" style="margin:0 0 12px">PC 버전은 카카오톡 자동 발송을 지원하지 않아요. 복사해서 붙여 넣거나 PDF·텍스트 파일로 저장하세요.</p>
+        <p class="muted small" style="margin:0 0 12px">리포트를 복사하거나 PDF·텍스트 파일로 저장하세요.</p>
         <div class="btn-row">
           <button type="button" class="btn btn-primary" id="r-copy">리포트 복사</button>
           <button type="button" class="btn" id="r-pdf">PDF로 저장</button>
@@ -1755,6 +1826,15 @@ function viewResult(root) {
       </section>
     </div>`;
   $$('[data-rt]', root).forEach(b => b.addEventListener('click', () => { root.dataset.tab = b.dataset.rt; viewResult(root); }));
+  $$('[data-recdl]', root).forEach(b => b.addEventListener('click', () => {
+    const i = +b.dataset.recdl; recDownload(LAST_REC.files[i]); LAST_REC.downloaded.add(i);
+    b.textContent = '받음 ✓'; b.classList.remove('btn-primary');
+  }));
+  const ra = $('#rec-all', root); if (ra) ra.addEventListener('click', async () => {
+    for (let i = 0; i < LAST_REC.files.length; i++) { recDownload(LAST_REC.files[i]); LAST_REC.downloaded.add(i); await sleep(600); }
+    $$('[data-recdl]', root).forEach(b => { b.textContent = '받음 ✓'; b.classList.remove('btn-primary'); });
+    toast('녹음을 모두 내려받았어요. 다운로드 폴더를 확인하세요.');
+  });
   $('#r-copy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(reportText(r)); toast(`리포트를 복사했어요 · ${fmtClock(new Date())}`); }
     catch { toast('복사하지 못했어요. 파일 저장을 이용해 주세요.'); }

@@ -59,6 +59,24 @@ async function signInGoogle() {
   const r = await mods.authM.signInWithPopup(auth, p);
   return r.user;
 }
+/* 소셜 로그인: google · apple · facebook · kakao(OIDC) — 이름·사진 등 추가 정보는 요청하지 않아요 */
+async function signInWith(id) {
+  await ready; needConfig();
+  const A = mods.authM;
+  let p;
+  if (id === 'google') { p = new A.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); }
+  else if (id === 'apple') p = new A.OAuthProvider('apple.com');
+  else if (id === 'facebook') p = new A.FacebookAuthProvider();
+  else if (id === 'kakao') p = new A.OAuthProvider('oidc.kakao');
+  else throw new Error('지원하지 않는 로그인 방식이에요.');
+  const r = await A.signInWithPopup(auth, p);
+  return r.user;
+}
+async function signInWithToken(token) {
+  await ready; needConfig();
+  const r = await mods.authM.signInWithCustomToken(auth, token);
+  return r.user;
+}
 async function signInAnon() {
   await ready; needConfig();
   if (currentUser) return currentUser;
@@ -119,6 +137,6 @@ window.FB = {
   ready, configured,
   get user() { return currentUser; },
   onUser(f) { userListeners.push(f); if (currentUser !== null) f(currentUser); },
-  signInGoogle, signInAnon, signOut, call, getMyDoc, updateMyDoc, generate
+  signInGoogle, signInWith, signInWithToken, signInAnon, signOut, call, getMyDoc, updateMyDoc, generate
 };
 window.dispatchEvent(new Event('fb-loaded'));
