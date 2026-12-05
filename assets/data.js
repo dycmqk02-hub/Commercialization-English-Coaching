@@ -1,4 +1,4 @@
-/* English Coach PC — 챕터 데이터 (3레벨 × 3카테고리 × 20챕터 = 180) */
+/* English Coach PC — 챕터 데이터 (3레벨 × 4카테고리 × 20챕터 = 240) */
 'use strict';
 
 const LEVELS = [
@@ -10,7 +10,8 @@ const LEVELS = [
 const CATEGORIES = [
   { id: 'daily', name: 'Daily Conversation', ko: '일상회화', dsc: '식당·병원·은행처럼 미국 생활에서 부딪히는 상황을 해결하는 대화', tag: 'free' },
   { id: 'small', name: 'Small Talk', ko: '스몰토크', dsc: '오늘의 뉴스 3개 + 미국인이 자주 하는 잡담 화제 17개', tag: 'hot' },
-  { id: 'business', name: 'Business English', ko: '비즈니스', dsc: '내 직업에 맞춘 업무 영어 (설정에서 직업 입력)', tag: 'new' }
+  { id: 'business', name: 'Business English', ko: '비즈니스', dsc: '내 직업에 맞춘 업무 영어 (설정에서 직업 입력)', tag: 'new' },
+  { id: 'interview', name: 'Job Interview', ko: '영어 면접', dsc: '자기소개부터 압박 질문·연봉 협상까지, 내 직무에 맞춘 영어 면접 연습', tag: 'hot' }
 ];
 
 /* [Beginner, Intermediate, Advanced] */
@@ -61,6 +62,28 @@ const CHAPTERS_RAW = {
     ['Tech: your phone and favorite apps', 'Tech: new gadgets and smart homes', 'Tech: screen time and digital habits']
   ],
   // Business: 실제 챕터는 설정의 '내 직업·업무 분야'로 만들어짐. 아래 목록은 예전 버전(회계사) 사용자의 기록을 옮길 때만 씀
+  interview: [
+    ['Introducing yourself in an interview', 'Walking through your resume', 'Delivering a compelling elevator pitch'],
+    ['Why do you want this job?', 'Why this company and this role', "Aligning your goals with the company's strategy"],
+    ['Talking about your strengths', 'Strengths with concrete examples', 'Strengths that set you apart'],
+    ['Talking about a weakness', 'Weaknesses and how you improve', 'Turning a weakness into a growth story'],
+    ['Describing your past job', 'Explaining your responsibilities', 'Quantifying your impact'],
+    ['Talking about teamwork', 'A time you worked on a team', 'Leading a cross-functional team'],
+    ['Solving a problem at work', 'A challenge you overcame (STAR)', 'A complex problem with trade-offs'],
+    ['Talking about a mistake', 'Learning from a failure', 'Owning a high-stakes failure'],
+    ['Working with a difficult coworker', 'Resolving a conflict', 'Managing conflict with senior stakeholders'],
+    ['Talking about your skills', 'Technical skills for the role', 'Deep-dive technical questions'],
+    ['Where do you see yourself in 5 years?', 'Your career goals', 'Long-term vision and leadership'],
+    ['Working under pressure', 'Meeting tight deadlines', 'Prioritizing competing demands'],
+    ['Why are you leaving your job?', 'Explaining a career change', 'Explaining gaps and pivots'],
+    ['Answering a salary question', 'Discussing salary expectations', 'Negotiating an offer'],
+    ['Video interview basics', 'Answering on Zoom or Teams', 'Handling technical issues gracefully'],
+    ['Asking the interviewer questions', 'Smart questions to ask', 'Questions that show strategic thinking'],
+    ['A phone screening call', 'A recruiter screening', 'A screening with the hiring manager'],
+    ['What would you do if…?', 'Situational questions', 'Solving a live case question'],
+    ['A panel interview', 'Answering several interviewers', 'A final-round panel with executives'],
+    ['Ending the interview', 'Thank-you email and follow-up call', 'Handling the offer call']
+  ],
   business: [
     ['Introducing yourself as an auditor', 'Introducing the engagement team at kickoff', 'Presenting the audit approach to the audit committee'],
     ['Sending a Teams meeting invite', 'Scheduling across time zones with the client and component teams', 'Rescheduling a meeting with the CFO diplomatically'],

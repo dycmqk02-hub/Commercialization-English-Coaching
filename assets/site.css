@@ -13,7 +13,7 @@
 .landing-hero p { color: #C7D2FE; font-size: 17px; margin: 0 0 22px; }
 .landing-hero .mini { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.15); border-radius: 16px; padding: 18px 20px; }
 .landing-hero .mini li { margin: 6px 0; color: #E0E7FF; }
-.feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.feature-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .feature-grid .card h3 { font-size: 17px; margin: 0 0 6px; }
 .feature-grid .card p { margin: 0; color: var(--sub); font-size: 15px; }
 .flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; counter-reset: s; }

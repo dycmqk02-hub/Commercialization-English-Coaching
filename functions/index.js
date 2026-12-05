@@ -31,13 +31,21 @@ const TRIAL_PER_NETWORK = 3, TRIAL_PER_DEVICE = 1;
 
 /* ───────── 공통 도우미 ───────── */
 const kstDay = (ms = Date.now()) => new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
-function addMonthKst(ms) {
-  // 한국 시간 기준 같은 날짜의 다음 달 (없는 날짜면 그 달 마지막 날)
+function addMonthKst(ms, n = 1) {
+  // 한국 시간 기준 같은 날짜의 n달 뒤 (없는 날짜면 그 달 마지막 날)
   const k = new Date(ms + 9 * 3600 * 1000);
   const y = k.getUTCFullYear(), m = k.getUTCMonth(), d = k.getUTCDate();
-  const last = new Date(Date.UTC(y, m + 2, 0)).getUTCDate();
-  const t = Date.UTC(y, m + 1, Math.min(d, last), k.getUTCHours(), k.getUTCMinutes(), k.getUTCSeconds());
+  const last = new Date(Date.UTC(y, m + n + 1, 0)).getUTCDate();
+  const t = Date.UTC(y, m + n, Math.min(d, last), k.getUTCHours(), k.getUTCMinutes(), k.getUTCSeconds());
   return t - 9 * 3600 * 1000;
+}
+// 이용 횟수를 새로 채우는 기준 시점: 월 요금제는 결제일, 연간은 매달 결제일과 같은 날, 패스는 구매 시점
+function cycleStartFor(sub, now = Date.now()) {
+  const p = PLANS[sub && sub.plan];
+  if (!p || p.kind === 'pass' || !(p.months > 1)) return sub.periodStart;
+  let start = sub.periodStart;
+  for (let i = 1; i < p.months; i++) { const next = addMonthKst(sub.periodStart, i); if (next > now) break; start = next; }
+  return start;
 }
 function member(req) {
   if (!req.auth) throw new HttpsError('unauthenticated', '로그인이 필요해요.');
@@ -45,9 +53,10 @@ function member(req) {
     throw new HttpsError('permission-denied', '회원가입 후 이용할 수 있어요.');
   return req.auth.uid;
 }
-function planOf(id) {
+function planOf(id, { allowHidden = false } = {}) {
   const p = PLANS[id];
   if (!p) throw new HttpsError('invalid-argument', '요금제를 확인해 주세요.');
+  if (p.hidden && !allowHidden) throw new HttpsError('failed-precondition', '지금은 판매하지 않는 요금제예요.');
   return p;
 }
 async function toss(path, body, method = 'POST', idem) {
@@ -69,7 +78,7 @@ function usageView(sub, usage, now = Date.now()) {
   const p = PLANS[sub && sub.plan];
   if (!p) return { remainingToday: 0, remainingCycle: 0 };
   const u = usage || {};
-  const cycleCount = u.cycleStart === sub.periodStart ? (u.cycleCount || 0) : 0;
+  const cycleCount = u.cycleStart === cycleStartFor(sub, now) ? (u.cycleCount || 0) : 0;
   const dayCount = u.day === kstDay(now) ? (u.dayCount || 0) : 0;
   const remainingCycle = Math.max(0, p.perCycle - cycleCount);
   return { remainingToday: Math.max(0, Math.min(p.perDay - dayCount, remainingCycle)), remainingCycle, perDay: p.perDay, perCycle: p.perCycle };
@@ -147,13 +156,14 @@ exports.prepareCheckout = onCall(callOpts(), async req => {
 
 /* 결제 + 구독 시작/연장 */
 async function chargeAndActivate(uid, planId, billing, startMs) {
-  const p = planOf(planId);
+  const p = planOf(planId, { allowHidden: true });
+  if (p.kind !== 'sub') throw new Error('자동결제 요금제가 아니에요.');
   const orderId = `erun_${uid.slice(0, 6)}_${Date.now()}`;
   const pay = await toss(`/v1/billing/${encodeURIComponent(billing.billingKey)}`, {
     customerKey: billing.customerKey, amount: p.price, orderId,
-    orderName: `Erun's English Coaching ${p.name} 1개월`
+    orderName: `Erun's English Coaching ${p.name} ${p.months}개월`
   }, 'POST', orderId);
-  const periodStart = startMs, periodEnd = addMonthKst(startMs);
+  const periodStart = startMs, periodEnd = addMonthKst(startMs, p.months);
   await db.doc(`payments/${orderId}`).set({ uid, plan: p.id, amount: p.price, paymentKey: pay.paymentKey || '', status: pay.status || '', approvedAt: pay.approvedAt || '', periodStart, periodEnd, createdAt: Date.now() });
   await db.doc(`billing/${uid}`).set({ lastPayment: { orderId, paymentKey: pay.paymentKey || '', amount: p.price, periodStart, periodEnd, refunded: false } }, { merge: true });
   await db.doc(`users/${uid}`).update({
@@ -168,6 +178,7 @@ exports.issueBilling = onCall(callOpts({ secrets: [TOSS_SECRET] }), async req =>
   const uid = member(req);
   const { authKey, customerKey, plan } = req.data || {};
   const p = planOf(plan);
+  if (p.kind !== 'sub') throw new HttpsError('invalid-argument', '자동결제 요금제를 선택해 주세요.');
   const bref = db.doc(`billing/${uid}`);
   const b = await bref.get();
   if (!b.exists || b.data().customerKey !== customerKey || !authKey) throw new HttpsError('permission-denied', '결제 정보가 맞지 않아요. 다시 시도해 주세요.');
@@ -184,8 +195,8 @@ exports.issueBilling = onCall(callOpts({ secrets: [TOSS_SECRET] }), async req =>
   const sub = user.subscription || {};
   const cardLabel = `${billing.cardCompany || '카드'} ${billing.last4 ? '···' + billing.last4 : ''}`.trim();
   // 이미 이용 중이면 카드만 바꿈
-  if (sub.status === 'active' && Date.now() < sub.periodEnd) {
-    return { planName: planOf(sub.plan).name, amount: 0, cardLabel, periodText: `${ymd(sub.periodStart)} ~ ${ymd(sub.periodEnd)} (카드만 변경)` };
+  if (sub.status === 'active' && Date.now() < sub.periodEnd && PLANS[sub.plan] && PLANS[sub.plan].kind === 'sub') {
+    return { planName: planOf(sub.plan, { allowHidden: true }).name, amount: 0, cardLabel, periodText: `${ymd(sub.periodStart)} ~ ${ymd(sub.periodEnd)} (카드만 변경)` };
   }
   // 결제 실패 상태면 밀린 기간부터, 아니면 지금부터
   const start = sub.status === 'past_due' ? sub.periodEnd : Date.now();
@@ -204,7 +215,7 @@ exports.renewSubscriptions = onSchedule({ schedule: '0 9 * * *', timeZone: 'Asia
   for (const doc of snap.docs) {
     const uid = doc.id, sub = doc.data().subscription || {};
     if (sub.status !== 'active' && sub.status !== 'past_due') continue;
-    if (sub.cancelAtPeriodEnd) {
+    if (sub.cancelAtPeriodEnd || (PLANS[sub.plan] && PLANS[sub.plan].kind === 'pass')) {
       await doc.ref.update({ 'subscription.status': 'canceled', 'subscription.updatedAt': now });
       continue;
     }
@@ -234,6 +245,9 @@ exports.resumeSubscription = onCall(callOpts(), async req => {
 exports.changePlan = onCall(callOpts(), async req => {
   const uid = member(req);
   const p = planOf((req.data || {}).plan);
+  if (p.kind !== 'sub') throw new HttpsError('invalid-argument', '월 요금제끼리만 바꿀 수 있어요.');
+  const cur = ((await db.doc(`users/${uid}`).get()).data() || {}).subscription || {};
+  if (!PLANS[cur.plan] || PLANS[cur.plan].kind !== 'sub') throw new HttpsError('failed-precondition', '이용 중인 월 요금제가 없어요.');
   await db.doc(`users/${uid}`).update({ 'subscription.nextPlan': p.id, 'subscription.updatedAt': Date.now() });
   return { ok: true };
 });
@@ -244,19 +258,22 @@ function computeRefund(sub, usage, last, now = Date.now()) {
   const no = reason => ({ eligible: false, reason });
   if (!sub || !['active', 'past_due'].includes(sub.status)) return no('환불할 수 있는 구독이 없어요.');
   if (!last || last.refunded || last.periodStart !== sub.periodStart) return no('이번 이용 기간의 결제 기록을 찾지 못했어요. 고객센터로 문의해 주세요.');
+  const plan = PLANS[sub.plan] || {};
   const remainingDays = Math.ceil((sub.periodEnd - now) / DAY);
-  if (remainingDays < 7) return no(`이용 기간이 ${Math.max(0, remainingDays)}일 남아 환불할 수 없어요. (남은 기간 7일 미만 환불 불가)`);
+  if (plan.kind !== 'pass' && remainingDays < 7) return no(`이용 기간이 ${Math.max(0, remainingDays)}일 남아 환불할 수 없어요. (남은 기간 7일 미만 환불 불가)`);
+  if (remainingDays <= 0) return no('이용 기간이 끝나 환불할 수 없어요.');
   const price = last.amount;
-  const used = usage && usage.cycleStart === sub.periodStart ? (usage.cycleCount || 0) : 0;
+  const unit = plan.refundUnit || Math.round(price / 30);
+  const used = usage && usage.cycleStart === cycleStartFor(sub, now) ? (usage.cycleCount || 0) : 0;
   const periodDays = Math.max(1, Math.round((sub.periodEnd - sub.periodStart) / DAY));
   const elapsedDays = Math.min(periodDays, Math.floor((now - sub.periodStart) / DAY) + 1);
-  if (used === 0) return { eligible: true, refund: price, price, used, elapsedDays, periodDays, usedAmt: 0, elapsedAmt: 0, deduct: 0, rule: '미사용 전액 환불' };
-  const usedAmt = used * Math.round(price / 30);
+  if (used === 0) return { eligible: true, refund: price, price, used, unit, elapsedDays, periodDays, usedAmt: 0, elapsedAmt: 0, deduct: 0, rule: '미사용 전액 환불' };
+  const usedAmt = used * unit;
   const elapsedAmt = Math.round(price * elapsedDays / periodDays);
   const deduct = Math.max(usedAmt, elapsedAmt);
   const refund = Math.max(0, Math.floor(price - deduct));
   if (refund <= 0) return no('사용분과 경과분을 빼면 환불할 금액이 없어요.');
-  return { eligible: true, refund, price, used, elapsedDays, periodDays, usedAmt, elapsedAmt, deduct, rule: usedAmt >= elapsedAmt ? '사용분 공제' : '경과분 공제' };
+  return { eligible: true, refund, price, used, unit, elapsedDays, periodDays, usedAmt, elapsedAmt, deduct, rule: usedAmt >= elapsedAmt ? '사용분 공제' : '경과분 공제' };
 }
 exports.refundPreview = onCall(callOpts(), async req => {
   const uid = member(req);
@@ -300,14 +317,17 @@ exports.startSession = onCall(callOpts(), async req => {
     const sub = u.subscription;
     if (!canUse(sub, now)) throw new HttpsError('failed-precondition', sub && sub.status === 'active' ? '이용 기간이 끝나 결제를 갱신하는 중이에요. 잠시 뒤 다시 시도해 주세요.' : '구독 중인 요금제가 없어요. 요금제 화면에서 결제해 주세요.');
     const p = PLANS[sub.plan];
-    let usage = Object.assign({ cycleStart: sub.periodStart, cycleCount: 0, day: kstDay(now), dayCount: 0, open: null }, u.usage || {});
-    if (usage.cycleStart !== sub.periodStart) { usage.cycleStart = sub.periodStart; usage.cycleCount = 0; }
+    const cs = cycleStartFor(sub, now);
+    let usage = Object.assign({ cycleStart: cs, cycleCount: 0, day: kstDay(now), dayCount: 0, open: null }, u.usage || {});
+    if (usage.cycleStart !== cs) { usage.cycleStart = cs; usage.cycleCount = 0; }
     if (usage.day !== kstDay(now)) { usage.day = kstDay(now); usage.dayCount = 0; }
     // 새로고침 등으로 같은 세션을 다시 열면 차감하지 않음
     if (usage.open && usage.open.chapterId === chapterId && now - usage.open.startedAt < REUSE_MS) {
       return { sessionId: usage.open.id, reused: true, ...usageView(sub, usage, now) };
     }
-    if (usage.cycleCount >= p.perCycle) throw new HttpsError('resource-exhausted', `이번 이용 기간의 세션 ${p.perCycle}회를 모두 썼어요. 다음 결제일(${ymd(sub.periodEnd)})에 다시 채워져요.`);
+    if (usage.cycleCount >= p.perCycle) throw new HttpsError('resource-exhausted', p.kind === 'pass'
+      ? `패스의 세션 ${p.perCycle}회를 모두 썼어요. 월 요금제로 이어서 연습할 수 있어요.`
+      : `이번 이용 기간의 세션 ${p.perCycle}회를 모두 썼어요. 다음 달(${ymd(p.months > 1 ? addMonthKst(cs, 1) : sub.periodEnd)})에 다시 채워져요.`);
     if (usage.dayCount >= p.perDay) throw new HttpsError('resource-exhausted', `오늘 이용 가능한 세션(하루 ${p.perDay}회)을 모두 썼어요. 한국 시간 자정에 다시 채워져요.`);
     usage.cycleCount++; usage.dayCount++;
     usage.open = { id: crypto.randomUUID(), chapterId, startedAt: now };
@@ -346,24 +366,63 @@ exports.finishSession = onCall(callOpts(), async req => {
   return { usage: usageView(u.subscription, u.usage) };
 });
 
-/* ───────── 무료 체험 제한 (가입 불필요) ───────── */
+/* ───────── 무료 체험 제한 (가입 불필요) ─────────
+ * 브라우저(익명 계정)당 평생 3회, 같은 네트워크(해시)당 평생 10회 — 날마다 초기화되지 않아요 */
+const TRIAL_LIFETIME = 3, TRIAL_NETWORK_LIFETIME = 10;
 exports.trialStart = onCall(callOpts(), async req => {
   if (!req.auth) throw new HttpsError('unauthenticated', '잠시 뒤 다시 시도해 주세요.');
-  const day = kstDay();
   const fwd = String(req.rawRequest.headers['x-forwarded-for'] || '').split(',')[0].trim();
   const ip = fwd || req.rawRequest.ip || 'unknown';
   // 네트워크 주소는 원래 값으로 되돌릴 수 없는 해시로만 저장
-  const netId = crypto.createHash('sha256').update(`${ip}|${day}|${process.env.GCLOUD_PROJECT}`).digest('hex').slice(0, 32);
-  const netRef = db.doc(`trials/n_${netId}`), devRef = db.doc(`trials/d_${req.auth.uid}_${day}`);
-  const expireAt = admin.firestore.Timestamp.fromMillis(Date.now() + 7 * DAY);
+  const netId = crypto.createHash('sha256').update(`${ip}|${process.env.GCLOUD_PROJECT}`).digest('hex').slice(0, 32);
+  const netRef = db.doc(`trials/n_${netId}`), devRef = db.doc(`trials/d_${req.auth.uid}`);
+  const expireAt = admin.firestore.Timestamp.fromMillis(Date.now() + 365 * DAY);
+  let used = 0;
   await db.runTransaction(async tx => {
     const [n, d] = await Promise.all([tx.get(netRef), tx.get(devRef)]);
-    if ((d.exists ? d.data().count : 0) >= TRIAL_PER_DEVICE) throw new HttpsError('resource-exhausted', '오늘 무료 체험을 이미 했어요. 회원가입하면 바로 이어서 연습할 수 있어요.');
-    if ((n.exists ? n.data().count : 0) >= TRIAL_PER_NETWORK) throw new HttpsError('resource-exhausted', '이 네트워크에서 오늘 체험 횟수를 다 썼어요. 내일 다시 오거나 회원가입해 주세요.');
+    used = d.exists ? d.data().count : 0;
+    if (used >= TRIAL_LIFETIME) throw new HttpsError('resource-exhausted', `무료 체험 ${TRIAL_LIFETIME}회를 모두 썼어요. 회원가입하면 바로 이어서 연습할 수 있어요.`);
+    if ((n.exists ? n.data().count : 0) >= TRIAL_NETWORK_LIFETIME) throw new HttpsError('resource-exhausted', '이 네트워크에서 무료 체험을 너무 많이 했어요. 회원가입 후 이용해 주세요.');
     tx.set(netRef, { count: FieldValue.increment(1), expireAt }, { merge: true });
     tx.set(devRef, { count: FieldValue.increment(1), expireAt }, { merge: true });
   });
-  return { ok: true };
+  return { ok: true, remaining: TRIAL_LIFETIME - used - 1 };
+});
+
+/* ───────── 면접 7일 패스 (단건 결제) ───────── */
+exports.preparePass = onCall(callOpts(), async req => {
+  const uid = member(req);
+  const p = planOf((req.data || {}).plan);
+  if (p.kind !== 'pass') throw new HttpsError('invalid-argument', '패스 상품을 선택해 주세요.');
+  const u = (await db.doc(`users/${uid}`).get()).data() || {};
+  if (!u.ageVerified) throw new HttpsError('failed-precondition', '회원가입을 먼저 마쳐 주세요.');
+  if (canUse(u.subscription)) throw new HttpsError('failed-precondition', '이미 이용 중인 요금제가 있어요. 이용 기간이 끝난 뒤 구매해 주세요.');
+  const bref = db.doc(`billing/${uid}`);
+  const b = await bref.get();
+  let customerKey = b.exists && b.data().customerKey;
+  if (!customerKey) { customerKey = 'cus_' + crypto.randomUUID().replace(/-/g, ''); await bref.set({ customerKey, createdAt: Date.now() }, { merge: true }); }
+  const orderId = `erunpass_${uid.slice(0, 6)}_${Date.now()}`;
+  await db.doc(`orders/${orderId}`).set({ uid, plan: p.id, amount: p.price, status: 'ready', createdAt: Date.now() });
+  return { orderId, amount: p.price, orderName: `Erun's English Coaching ${p.name}`, customerKey };
+});
+exports.confirmPass = onCall(callOpts({ secrets: [TOSS_SECRET] }), async req => {
+  const uid = member(req);
+  const { paymentKey, orderId, amount } = req.data || {};
+  const oref = db.doc(`orders/${String(orderId || '')}`);
+  const o = await oref.get();
+  if (!o.exists || o.data().uid !== uid || o.data().status !== 'ready') throw new HttpsError('permission-denied', '주문 정보가 맞지 않아요.');
+  if (Number(amount) !== o.data().amount) throw new HttpsError('invalid-argument', '결제 금액이 맞지 않아요.');
+  const p = planOf(o.data().plan);
+  let pay;
+  try { pay = await toss('/v1/payments/confirm', { paymentKey, orderId, amount: o.data().amount }, 'POST', orderId); }
+  catch (e) { await oref.update({ status: 'failed' }); throw new HttpsError('aborted', '결제 승인에 실패했어요: ' + e.message); }
+  const now = Date.now(), periodEnd = now + p.days * DAY;
+  await oref.update({ status: 'paid', paymentKey: pay.paymentKey || paymentKey, approvedAt: pay.approvedAt || '' });
+  await db.doc(`payments/${orderId}`).set({ uid, plan: p.id, amount: p.price, paymentKey: pay.paymentKey || paymentKey, status: pay.status || '', approvedAt: pay.approvedAt || '', periodStart: now, periodEnd, createdAt: now });
+  await db.doc(`billing/${uid}`).set({ lastPayment: { orderId, paymentKey: pay.paymentKey || paymentKey, amount: p.price, periodStart: now, periodEnd, refunded: false } }, { merge: true });
+  await db.doc(`users/${uid}`).update({ subscription: { status: 'active', plan: p.id, nextPlan: null, periodStart: now, periodEnd, cancelAtPeriodEnd: true, failCount: 0, updatedAt: now } });
+  const card = pay.card ? `${pay.card.issuerCode ? '' : ''}${pay.card.number ? '···' + String(pay.card.number).replace(/\D/g, '').slice(-4) : ''}` : '';
+  return { planName: p.name, amount: p.price, cardLabel: card, periodText: `${ymd(now)} ~ ${ymd(periodEnd)}` };
 });
 
 /* ───────── 회원 탈퇴 ───────── */

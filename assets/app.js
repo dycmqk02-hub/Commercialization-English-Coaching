@@ -285,6 +285,31 @@ async function refreshAccount() {
   try { ACCOUNT.usage = await window.FB.call('getUsage', {}); } catch { ACCOUNT.usage = null; }
 }
 /* 로그인·구독 확인. 통과하면 true */
+/* 가입 전 무료 체험 리포트를 내 기록으로 옮김 */
+function importTrialReports() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('erun_trial_reports') || '[]'); } catch { /* ignore */ }
+  if (!list.length) return;
+  DB.data.trialReports = (DB.data.trialReports || []).concat(list).slice(-20);
+  DB.save();
+  try { localStorage.removeItem('erun_trial_reports'); } catch { /* ignore */ }
+  setTimeout(() => toast(`무료 체험 리포트 ${list.length}개를 내 기록에 저장했어요.`, 5000), 800);
+}
+function trialReportHtml(t) {
+  const d = t.report || {};
+  const li = (arr, f) => (arr || []).length ? `<ul>${arr.map(f).join('')}</ul>` : '<p class="muted small" style="margin:0">해당 없음</p>';
+  return `<p class="muted small" style="margin:0 0 6px">${esc(t.date || '')} · ${esc(t.topic || '')}</p>
+    <p style="margin:0 0 8px">${esc(d.overall_ko || '')}</p>
+    <h4 style="margin:10px 0 4px">Grammar</h4>${li(d.grammar, g => `<li>${esc(g.original)} → <strong>${esc(g.corrected)}</strong> <span class="small muted">${esc(g.reason_ko)}</span></li>`)}
+    <h4 style="margin:10px 0 4px">Vocabulary</h4>${li(d.vocabulary, v => `<li><strong>${esc(v.expression)}</strong> — ${esc(v.meaning_ko)}</li>`)}
+    <h4 style="margin:10px 0 4px">Pronunciation</h4>${li(d.pronunciation, x => `<li><strong>${esc(x.word)}</strong> ${esc(x.ipa)} <span class="small muted">${esc(x.tip_ko)}</span></li>`)}
+    <h4 style="margin:10px 0 4px">Intonation</h4>${li(d.intonation, x => `<li>${esc(x.stress || x.sentence)} <span class="small muted">${esc(x.tip_ko)}</span></li>`)}`;
+}
+function openTrialReports() {
+  const list = (DB.data.trialReports || []).slice().reverse();
+  openModal(`<h2 id="modal-title" style="font-size:20px">무료 체험 리포트</h2>${list.map(t => `<div class="card" style="box-shadow:none;margin-top:12px">${trialReportHtml(t)}</div>`).join('')}`);
+}
+
 async function gate() {
   const v = $('#view');
   v.innerHTML = '<div class="card" style="margin-top:20px"><span class="spinner"></span> 계정을 확인하는 중…</div>';
@@ -299,6 +324,7 @@ async function gate() {
   if (!ACCOUNT.me || !ACCOUNT.me.ageVerified) { location.replace('signup.html'); return false; }
   const st = ACCOUNT.me.subscription && ACCOUNT.me.subscription.status;
   if (st !== 'active' && st !== 'past_due') { location.replace('pricing.html?checkout=1'); return false; }
+  importTrialReports();
   return true;
 }
 const userMsg = text => ({ role: 'user', parts: [{ text }] });
@@ -644,7 +670,8 @@ function bindNews(root, after) {
 function recommendChapter() {
   const last = DB.sessions[DB.sessions.length - 1];
   const level = last ? last.level : DB.settings.level;
-  const cat = last ? last.category : 'daily';
+  const isPass = ACCOUNT.me && ACCOUNT.me.subscription && ACCOUNT.me.subscription.plan === 'pass7';
+  const cat = isPass ? 'interview' : (last ? last.category : 'daily');
   const order = [cat, ...CATEGORIES.map(c => c.id).filter(c => c !== cat)];
   for (const c of order) {
     const ch = CHAPTERS.find(x => x.level === level && x.category === c && !x.news && !x.locked && bestScore(x.id) === null);
@@ -666,6 +693,7 @@ function viewHome(root) {
   root.innerHTML = `
     ${ACCOUNT.me && ACCOUNT.me.subscription && ACCOUNT.me.subscription.status === 'past_due' ? `<p class="notice" style="margin-bottom:18px">자동결제에 실패했어요. <a href="pricing.html">요금제 화면</a>에서 카드를 다시 등록해 주세요.</p>` : ''}
     ${usageLine() ? `<p class="notice info" style="margin-bottom:18px">${usageLine()}</p>` : ''}
+    ${(DB.data.trialReports || []).length ? `<p class="small" style="margin:-8px 0 18px"><a href="#" id="trial-reports">📄 무료 체험 리포트 ${DB.data.trialReports.length}개 보기</a></p>` : ''}
     ${!hasBiz() ? `<p class="notice info" style="margin-bottom:18px"><a href="#/settings">설정</a>에서 내 직업·업무 분야(대학생이면 전공)를 적으면 Business English 또는 Academic English 20개 챕터가 내 일에 맞게 만들어져요.</p>` : ''}
     ${!SR ? `<p class="notice" style="margin-bottom:18px">이 브라우저는 음성 인식을 지원하지 않아요. <strong>Chrome 또는 Edge</strong>로 열어주세요.</p>` : ''}
     <section class="hero">
@@ -705,6 +733,7 @@ function viewHome(root) {
   `;
   bindCommon(root);
   bindNews(root, () => viewHome(root));
+  const tr = $('#trial-reports', root); if (tr) tr.addEventListener('click', e => { e.preventDefault(); openTrialReports(); });
 }
 
 function categoryCards(levelId) {
@@ -816,7 +845,9 @@ async function getMeta(ch) {
 `Create material for an American English speaking lesson.
 Level: ${lv.name} (CEFR ${lv.cefr}). Category: ${cat.name}. Chapter: "${ch.title}".
 Learner: ${learnerDesc()}.
-${ch.category === 'business'
+${ch.category === 'interview'
+    ? "Make it a realistic English job interview at an American or global company for the learner's target role (based on the learner's job or major; if unknown, a general office role). The AI partner is the interviewer; the learner is the candidate. target_expressions should be useful answer phrases (e.g. for the STAR method)."
+    : ch.category === 'business'
     ? (isAcademic()
       ? "Make it a realistic situation at an American university for this student's major (classes, office hours, group projects, emails spoken aloud, as fits the title)."
       : "Make it a realistic workplace situation of the learner's job (video calls, emails or chats spoken aloud, as fits the title), using the real terms of that field.")
@@ -988,7 +1019,9 @@ Use these expressions naturally: ${meta.target_expressions.join('; ')}.
 ${meta.news ? `Today's news to talk about (${meta.news.outlet}): ${meta.news.headline}. ${meta.news.summary}
 Use only these facts; if asked for details beyond them, say you only read a short summary. Stay neutral and do not share political opinions.` : ''}
 Learner: ${learnerDesc()}.
-${ch.category === 'business'
+${ch.category === 'interview'
+  ? "You are the interviewer (a friendly but professional American hiring manager). Ask one interview question at a time that fits the chapter, follow up on the learner's answers like a real interviewer (ask for examples, results, numbers), and keep the learner doing most of the talking. Do not give feedback during the interview."
+  : ch.category === 'business'
   ? (isAcademic() ? "Play a realistic counterpart at the learner's American university (professor, TA, classmate or interviewer, as fits the chapter) and use the academic terms of the learner's major naturally." : "Play a realistic counterpart from the learner's workplace and use the American terms of the learner's field naturally.")
   : ch.category === 'small' && isAcademic() ? "You are the learner's American college friend or classmate. Keep it casual, like friends talking on campus. Bring up classes only if it fits." : "Outside Business chapters, talk about everyday life; bring up the learner's job only if the learner does."}
 This is a spoken conversation: reply in 1-3 short sentences, plain text only, no lists, no emojis, no stage directions.
@@ -1935,7 +1968,7 @@ function viewSettings(root) {
           if (!sub) return '<p class="muted">구독 정보가 없어요.</p>';
           const p = PLAN_OF(sub.plan);
           return `<p style="margin:0 0 6px">요금제: <strong>${esc(p ? p.name + ' · ' + p.dsc : sub.plan)}</strong></p>
-            <p style="margin:0 0 6px">이용 기간: ${fmtYmd(sub.periodStart)} ~ ${fmtYmd(sub.periodEnd)}${sub.cancelAtPeriodEnd ? ' <span style="color:var(--amber)">(해지 예약됨)</span>' : ''}</p>
+            <p style="margin:0 0 6px">이용 기간: ${fmtYmd(sub.periodStart)} ~ ${fmtYmd(sub.periodEnd)}${p && p.kind === 'pass' ? ' <span class="muted">(단건 · 자동결제 없음)</span>' : sub.cancelAtPeriodEnd ? ' <span style="color:var(--amber)">(해지 예약됨)</span>' : ''}</p>
             <p class="small muted" style="margin:0 0 12px">${usageLine()}</p>`;
         })()}
         <div class="btn-row">

@@ -14,9 +14,8 @@ const PROVIDERS = [
   { id: 'google', label: 'Google', icon: GOOGLE_SVG, style: '' },
   { id: 'kakao', label: '카카오', icon: '<b style="font-size:18px">K</b>', style: 'background:#FEE500;border-color:#FEE500;color:#191919' },
   { id: 'naver', label: '네이버', icon: '<b style="font-size:18px">N</b>', style: 'background:#03C75A;border-color:#03C75A;color:#fff' },
-  { id: 'apple', label: 'Apple', icon: '<b style="font-size:18px"></b>', style: 'background:#000;border-color:#000;color:#fff' },
   { id: 'facebook', label: 'Facebook', icon: '<b style="font-size:18px">f</b>', style: 'background:#1877F2;border-color:#1877F2;color:#fff' }
-].filter(p => (CFG.loginProviders || { google: true })[p.id]);
+].filter(p => CFG.demoMode && !(CFG.firebase || {}).apiKey ? true : (CFG.loginProviders || { google: true })[p.id]);
 const providerButtons = (verb, disabled) => `<div class="btn-row" style="flex-direction:column;align-items:stretch;max-width:360px">${PROVIDERS.map(p =>
   `<button type="button" class="gbtn" data-provider="${p.id}" style="${p.style}" ${disabled ? 'disabled' : ''}>${p.icon} ${esc(p.label)}로 ${verb}</button>`).join('')}</div>`;
 
@@ -30,7 +29,7 @@ function naverRedirect() {
 }
 async function providerSignIn(id) {
   await waitFB();
-  if (id === 'naver') { naverRedirect(); return null; }
+  if (id === 'naver' && !window.FB.demo) { naverRedirect(); return null; }
   return window.FB.signInWith(id);
 }
 async function finishSignup(pending) {
@@ -106,6 +105,7 @@ function doneView(nickname, already) {
       <div style="font-size:44px">🎉</div>
       <h1 style="font-size:26px">${already ? '이미 가입되어 있어요' : '가입이 끝났어요'}</h1>
       <p class="lead">${esc(nickname || '')}님, 이제 결제하면 바로 30분 코칭을 시작할 수 있어요.</p>
+      ${(() => { try { const n = JSON.parse(localStorage.getItem('erun_trial_reports') || '[]').length; return n ? `<p class="notice info">무료 체험 리포트 ${n}개가 이 계정으로 옮겨져요. 학습을 시작하면 홈에서 볼 수 있어요.</p>` : ''; } catch { return ''; } })()}
       <div class="btn-row" style="justify-content:center">
         <a class="btn btn-primary btn-lg" href="pricing.html?checkout=1">결제하고 시작하기</a>
         <a class="btn btn-lg" href="app.html">내 학습으로</a>

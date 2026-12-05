@@ -8,8 +8,8 @@ renderChrome('trial');
 const T = CFG.trial;
 const root = $('#trial-root');
 const pref = (() => { try { return JSON.parse(localStorage.getItem('erun_trial_pref') || '{}'); } catch { return {}; } })();
-const topicOf = id => TRIAL_TOPICS.find(t => t.id === id) || TRIAL_TOPICS[0];
-const state = { turns: [], left: T.chatSeconds, timer: null, busy: false, ended: false, autoSpeak: true };
+const topicOf = trialTopic;
+const state = { turns: [], left: T.chatSeconds, timer: null, busy: false, ended: false, autoSpeak: true, remaining: null };
 
 /* 기본 음성 읽기 */
 function speakEn(text) {
@@ -25,29 +25,22 @@ function speakEn(text) {
 }
 
 function setupView() {
-  const sel = pref.topic || TRIAL_TOPICS[0].id;
+  const sel = topicOf(pref.topic).id;
   root.innerHTML = `
     <div class="narrow">
       <span class="tag new">30초 온보딩</span>
       <h1 style="margin-top:10px">가입 없이 첫 영어 대화</h1>
-      <p class="lead">직업을 적고 주제를 고르면 바로 시작해요. 2분 30초 텍스트 대화 후 30초 안에 리포트를 받아요.</p>
-      <div class="card">
-        <div class="form-row">
-          <label for="job">내 직업 <span class="muted small">(선택)</span></label>
-          <input id="job" type="text" maxlength="80" value="${esc(pref.job || '')}" placeholder="예) 회계법인 감사팀 회계사, 반도체 해외영업">
-          <span class="hint">회사명·실명은 적지 마세요.</span>
-        </div>
-        <div class="topic-list">
-          ${TRIAL_TOPICS.map(t => `<label class="topic ${t.id === sel ? 'sel' : ''}"><input type="radio" name="topic" value="${t.id}" ${t.id === sel ? 'checked' : ''}>
-            <span><b>${esc(t.cat)} · ${esc(t.title)}</b><small>${esc(t.dsc)}</small></span></label>`).join('')}
-        </div>
+      <p class="lead">주제를 고르면 바로 시작해요. 면접·비즈니스 주제는 직업이나 전공을 적으면 거기에 맞춰 대화해요. 2분 30초 텍스트 대화 후 30초 안에 리포트를 받아요.</p>
+      <div class="card" id="setup">
+        ${topicPickerHtml(sel, pref.job, 'topic')}
         <div class="btn-row"><button type="button" class="btn btn-primary btn-lg" id="go">대화 시작</button></div>
+        <p class="small muted" style="margin:10px 0 0">무료 체험은 한 사람당 ${T.lifetimeMax || 3}번까지예요.</p>
       </div>
     </div>`;
-  $$('.topic', root).forEach(l => l.addEventListener('change', () => $$('.topic', root).forEach(x => x.classList.toggle('sel', x.querySelector('input').checked))));
+  const read = bindTopicPicker($('#setup'), 'topic');
   $('#go').addEventListener('click', () => {
-    pref.job = $('#job').value.trim();
-    pref.topic = ($('input[name=topic]:checked', root) || {}).value;
+    const v = read(); if (!v) return;
+    Object.assign(pref, v);
     try { localStorage.setItem('erun_trial_pref', JSON.stringify(pref)); } catch { /* ignore */ }
     start();
   });
@@ -55,19 +48,23 @@ function setupView() {
 
 function systemPrompt() {
   const t = topicOf(pref.topic);
-  const job = pref.job ? `The learner's job (may be in Korean): ${pref.job}.` : 'The learner did not say their job.';
-  const scene = t.id === 'biz-meeting'
-    ? `You are Erun, a friendly American coworker or client of the learner. Together you are arranging an online meeting on Teams or Zoom (purpose, date and time, time zone, attendees, agenda, sending the invite). Make the purpose fit the learner's job.`
-    : `You are Erun, a friendly American friend. You chat casually about K-pop: favorite artists, songs, concerts, fandom.`;
-  return `${scene}
+  const job = pref.job ? `The learner's job or major (may be in Korean): ${pref.job}.` : '';
+  const scenes = {
+    'daily-kpop': `You are Erun, a friendly American friend. You chat casually about K-pop: favorite artists, songs, concerts, fandom. Do not bring up work or school unless the learner does.`,
+    'interview': `You are Erun, a friendly but professional American hiring manager interviewing the learner in English for a role that fits their job or major (if they are a student, an entry-level or internship role in their field). Ask one interview question at a time: start with "tell me about yourself", then motivation, strengths, and a short behavioral question. Follow up on the answers like a real interviewer (ask for an example or a result). Do not give feedback during the interview.`,
+    'biz-meeting': `You are Erun, a friendly American counterpart of the learner. If the learner is a student, you are a classmate or teaching assistant at an American university; otherwise a coworker or client. Together you are arranging an online meeting on Teams or Zoom (purpose, date and time, time zone, attendees, agenda, sending the invite). Make the purpose fit the learner's job or major.`
+  };
+  return `${scenes[t.id]}
 ${job}
 Speak natural American English for an intermediate Korean learner. Reply in 1-2 short sentences and ask one question at a time. Plain text only, no emojis or lists.
 Do not correct mistakes during the chat. The chat lasts about 2.5 minutes; keep it moving.`;
 }
 function opening() {
-  return topicOf(pref.topic).id === 'biz-meeting'
-    ? "Hi! Thanks for jumping on. I'd like to set up a quick online meeting with you this week. What would you like to cover, and what day works for you?"
-    : "Hey! I heard you're into K-pop. Who's your favorite artist right now?";
+  return {
+    'daily-kpop': "Hey! I heard you're into K-pop. Who's your favorite artist right now?",
+    'interview': "Hi, thanks for coming in today. I'm Erun, and I'll be interviewing you. Let's start simple: could you tell me a little about yourself?",
+    'biz-meeting': "Hi! Thanks for jumping on. I'd like to set up a quick online meeting with you this week. What would you like to cover, and what day works for you?"
+  }[topicOf(pref.topic).id];
 }
 
 async function start() {
@@ -76,7 +73,8 @@ async function start() {
   if (!window.FB.configured) { root.innerHTML = `<div class="card narrow notice">서비스 준비 중이라 지금은 체험할 수 없어요.</div>`; return; }
   try {
     if (!window.FB.user) await window.FB.signInAnon();
-    await window.FB.call('trialStart', {});
+    const r = await window.FB.call('trialStart', {});
+    state.remaining = r && typeof r.remaining === 'number' ? r.remaining : null;
   } catch (e) {
     root.innerHTML = `<div class="card narrow"><p class="notice">${esc(e.message)}</p>
       <div class="btn-row" style="margin-top:14px"><a class="btn btn-primary" href="signup.html">회원가입하고 계속하기</a><a class="btn" href="index.html">처음으로</a></div></div>`;
@@ -113,6 +111,7 @@ function chatView() {
           <div class="muted small">무료 체험 · 텍스트 채팅</div>
           <div class="timer" id="t-left">${fmt(state.left)}</div>
           <div class="muted small">남은 시간</div>
+          ${state.remaining !== null ? `<div class="small muted" style="margin-top:6px">남은 무료 체험 ${state.remaining}회</div>` : ''}
         </div>
         <div class="card btn-row" style="flex-direction:column">
           <button type="button" class="btn" id="auto" aria-pressed="true">자동 읽어주기 켬</button>
@@ -201,6 +200,7 @@ Limits: grammar up to 3 (only real errors), vocabulary 3, pronunciation 3, inton
     });
     clearInterval(tick);
     const d = JSON.parse(r.text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    saveTrialReport(d);
     state.turns.push({ role: 'report', html: reportHtml(d) });
     draw();
   } catch (e) {
@@ -223,15 +223,26 @@ function reportHtml(d) {
   </div>`;
 }
 
+/* 가입하면 내 기록으로 옮겨지도록 이 브라우저에 잠시 보관 */
+function saveTrialReport(d) {
+  const t = topicOf(pref.topic);
+  try {
+    const list = JSON.parse(localStorage.getItem('erun_trial_reports') || '[]');
+    list.push({ date: new Date().toISOString().slice(0, 10), topic: `${t.cat} · ${t.title}`, job: t.needsJob ? pref.job : '', report: d });
+    localStorage.setItem('erun_trial_reports', JSON.stringify(list.slice(-5)));
+    state.saved = true;
+  } catch { /* ignore */ }
+}
+
 function showCta() {
   const side = $('.side');
   if (!side) return;
   side.insertAdjacentHTML('afterbegin', `
     <div class="card cta-card">
-      <h3 style="font-size:17px;margin:0 0 6px">마음에 드셨나요?</h3>
-      <p class="small muted" style="margin:0 0 12px">가입하면 실시간 음성 대화 15분, 녹음 기반 발음 채점, 내 직업 맞춤 20개 챕터를 이용할 수 있어요.</p>
+      <h3 style="font-size:17px;margin:0 0 6px">방금 나눈 대화 리포트를 저장하려면 지금 바로 회원가입하세요</h3>
+      <p class="small muted" style="margin:0 0 12px">${state.saved ? '가입하면 이 리포트가 내 학습 기록에 그대로 옮겨져요. ' : ''}회원은 실시간 음성 대화 15분, 녹음 기반 발음 채점, 내 직업 맞춤 챕터를 이용할 수 있어요.</p>
       <div class="btn-row" style="flex-direction:column">
-        <a class="btn btn-primary btn-lg" href="signup.html?from=trial">회원가입하고 계속하기</a>
+        <a class="btn btn-primary btn-lg" href="signup.html?from=trial">회원가입하고 리포트 저장</a>
         <a class="btn" href="pricing.html">요금제 보기</a>
       </div>
     </div>`);

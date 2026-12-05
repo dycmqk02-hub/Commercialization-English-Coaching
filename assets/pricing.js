@@ -8,8 +8,9 @@ const root = $('#root');
 const planOf = id => CFG.plans.find(p => p.id === id);
 const fmtD = ms => { const d = new Date(ms); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };
 
+const DEMO = !!CFG.demoMode;
 function planCards(current) {
-  return `<div class="plans">${CFG.plans.map(p => `
+  return `<div class="plans">${CFG.plans.filter(p => p.visible && p.kind === 'sub').map(p => `
     <section class="card plan ${current === p.id ? 'sel' : ''}">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <h2 style="font-size:22px;margin:0">${esc(p.name)} <span class="muted" style="font-size:15px">${esc(p.ko)}</span></h2>
@@ -21,7 +22,7 @@ function planCards(current) {
         <li>30분 코칭 세션 ${p.perDay === 1 ? '<strong>하루 1회</strong> (한 달 최대 ' + p.perCycle + '회)' : `<strong>하루 최대 ${p.perDay}회, 한 달 ${p.perCycle}회</strong>`}</li>
         <li><strong>실시간 음성 대화</strong> · 녹음 기반 발음·억양 채점</li>
         <li>내 목소리 녹음 바로 내려받기</li>
-        <li>내 직업 맞춤 20개 챕터 + 180개 기본 챕터</li>
+        <li>내 직업 맞춤 20개 챕터 + 240개 기본 챕터 (영어 면접 포함)</li>
         <li>상세 리포트 (PDF 저장)</li>
       </ul>
       ${current === p.id ? '<button type="button" class="btn btn-lg" disabled>이용 중인 요금제</button>'
@@ -29,14 +30,36 @@ function planCards(current) {
     </section>`).join('')}</div>`;
 }
 
+function passCard(sub) {
+  const p = CFG.plans.find(x => x.kind === 'pass' && x.visible);
+  if (!p) return '';
+  const busy = sub && ['active', 'past_due'].includes(sub.status);
+  return `<div class="section-head"><h2 class="section-title">면접이 코앞이라면</h2></div>
+    <section class="card plan">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h2 style="font-size:22px;margin:0">${esc(p.name)}</h2><span class="tag hot">${esc(p.badge)}</span>
+      </div>
+      <div class="price">${won(p.price)}<small> / 7일 · 한 번 결제</small></div>
+      <div class="muted">${esc(p.dsc)}</div>
+      <ul>
+        <li>Job Interview 과정 60개 챕터 (자기소개·지원 동기·강점·약점·STAR 답변·연봉 협상·화상 면접)</li>
+        <li>내 직무에 맞춘 면접관 역할, <strong>실시간 음성 대화</strong>와 녹음 기반 발음·억양 채점</li>
+        <li>자동결제 없이 7일 뒤 끝나요</li>
+      </ul>
+      ${busy ? '<button type="button" class="btn btn-lg" disabled>이용 중인 요금제가 끝난 뒤 구매할 수 있어요</button>'
+        : `<button type="button" class="btn btn-primary btn-lg" data-pass="${p.id}">7일 패스 구매하기</button>`}
+    </section>`;
+}
+
 const INFO = `
   <div class="section-head"><h2 class="section-title">결제 안내</h2></div>
   <div class="card legal" style="padding:22px 26px">
     <ul style="margin:0">
-      <li>카드는 <strong>처음 한 번만</strong> 토스페이먼츠 결제창에서 등록해요. 카드 번호는 토스페이먼츠가 암호화해 보관하고, 저희 서버에는 저장되지 않아요.</li>
+      <li>월 요금제의 카드는 <strong>처음 한 번만</strong> 토스페이먼츠 결제창에서 등록해요. 카드 번호는 토스페이먼츠가 암호화해 보관하고, 저희 서버에는 저장되지 않아요.</li>
       <li>첫 결제일부터 한 달이 이용 기간이에요. 매달 같은 날 자동으로 결제되고, 그날 횟수가 새로 채워져요.</li>
       <li>남은 횟수는 다음 달로 넘어가지 않아요. 하루 횟수는 한국 시간 자정에 초기화돼요.</li>
       <li>언제든 해지할 수 있어요. 해지해도 이미 결제한 기간이 끝날 때까지 이용할 수 있어요.</li>
+      <li>면접 7일 패스는 한 번만 결제하고 자동결제되지 않아요.</li>
       <li>환불과 공정 사용 정책은 <a href="terms.html#refund">이용약관</a>을 확인해 주세요.</li>
     </ul>
   </div>`;
@@ -56,16 +79,19 @@ async function render() {
         <strong>현재 구독:</strong> ${esc(planOf(sub.plan)?.name || sub.plan)} · ${sub.status === 'past_due' ? '<span style="color:var(--red)">결제 실패 — 카드를 다시 등록해 주세요</span>' : '이용 중'}
         · 이용 기간 ${fmtD(sub.periodStart)} ~ ${fmtD(sub.periodEnd)}
         ${sub.nextPlan && sub.nextPlan !== sub.plan ? ` · 다음 결제부터 ${esc(planOf(sub.nextPlan)?.name)}` : ''}
-        ${sub.cancelAtPeriodEnd ? ' · <span style="color:var(--amber)">해지 예약됨 (기간 끝까지 이용 가능)</span>' : ''}
+        ${planOf(sub.plan)?.kind === 'pass' ? ' · 단건 결제 (자동결제 없음)' : sub.cancelAtPeriodEnd ? ' · <span style="color:var(--amber)">해지 예약됨 (기간 끝까지 이용 가능)</span>' : ''}
         <div class="btn-row" style="margin-top:12px">
           <a class="btn btn-primary" href="app.html">학습하러 가기</a>
-          ${sub.cancelAtPeriodEnd ? '<button type="button" class="btn" id="resume">해지 취소</button>' : '<button type="button" class="btn" id="cancel">구독 해지</button>'}
+          ${planOf(sub.plan)?.kind === 'pass' ? '' : sub.cancelAtPeriodEnd ? '<button type="button" class="btn" id="resume">해지 취소</button>' : '<button type="button" class="btn" id="cancel">구독 해지</button>'}
           <button type="button" class="btn" id="refund">환불 요청</button>
           ${sub.status === 'past_due' ? '<button type="button" class="btn btn-dark" data-plan="' + sub.plan + '" data-recard="1">카드 다시 등록</button>' : ''}
         </div></div>` : ''}
-    ${planCards(active ? sub.plan : null)}
+    ${DEMO ? '<p class="notice info" style="margin-bottom:16px">데모 모드예요. 결제 버튼을 눌러도 실제로 결제되지 않고, 이용권이 이 브라우저에만 바로 적용돼요.</p>' : ''}
+    ${planCards(active && planOf(sub.plan)?.kind === 'sub' ? sub.plan : null)}
+    ${passCard(sub)}
     ${INFO}`;
-  $$('[data-plan]').forEach(b => b.addEventListener('click', () => choose(b.dataset.plan, me, active && !b.dataset.recard)));
+  $$('[data-pass]').forEach(b => b.addEventListener('click', () => buyPass(b.dataset.pass, me)));
+  $$('[data-plan]').forEach(b => b.addEventListener('click', () => choose(b.dataset.plan, me, active && planOf(sub.plan)?.kind === 'sub' && !b.dataset.recard)));
   const c = $('#cancel'); if (c) c.addEventListener('click', async () => {
     if (!confirm('구독을 해지할까요? 이번 이용 기간이 끝날 때까지는 계속 이용할 수 있어요.')) return;
     try { await window.FB.call('cancelSubscription', {}); toast('해지가 예약됐어요.'); render(); } catch (e) { toast(e.message); }
@@ -89,7 +115,7 @@ async function refundFlow() {
     return;
   }
   const detail = r.used === 0 ? '이번 이용 기간에 세션을 사용하지 않아 <strong>전액</strong> 환불돼요.'
-    : `사용 ${r.used}회 × 2,000원 = ${won(r.usedAmt)} / 경과 ${r.elapsedDays}일 ÷ ${r.periodDays}일 = ${won(r.elapsedAmt)}<br>큰 금액 <strong>${won(r.deduct)}</strong>을 빼고 환불해요.`;
+    : `사용 ${r.used}회 × ${won(r.unit)} = ${won(r.usedAmt)} / 경과 ${r.elapsedDays}일 ÷ ${r.periodDays}일 = ${won(r.elapsedAmt)}<br>큰 금액 <strong>${won(r.deduct)}</strong>을 빼고 환불해요.`;
   openModal(`<h2 id="modal-title" style="font-size:20px">환불 예상 금액</h2>
     <div class="price" style="font-size:30px;font-weight:700;margin:8px 0">${won(r.refund)} <small class="muted" style="font-size:14px">/ 결제 ${won(r.price)}</small></div>
     <p class="small">${detail}</p>
@@ -109,6 +135,15 @@ async function choose(planId, me, isChange) {
     try { await window.FB.call('changePlan', { plan: planId }); toast('다음 결제일부터 요금제가 바뀌어요.'); render(); } catch (e) { toast(e.message); }
     return;
   }
+  const cur = me.subscription;
+  if (cur && cur.status === 'active' && Date.now() < cur.periodEnd && planOf(cur.plan)?.kind === 'pass'
+    && !confirm('면접 7일 패스를 이용 중이에요. 월 요금제를 시작하면 패스의 남은 기간과 횟수는 사라져요. 계속할까요?')) return;
+  if (DEMO) {
+    const p0 = planOf(planId);
+    if (!confirm(`[데모] ${p0.name} ${won(p0.price)}/월 결제를 흉내 낼까요? 실제 결제는 일어나지 않아요.`)) return;
+    location.href = `checkout-success.html?plan=${encodeURIComponent(planId)}&authKey=demo&customerKey=demo`;
+    return;
+  }
   if (!CFG.tossClientKey) return toast('결제 연결 준비 중이에요. (토스페이먼츠 키 미설정)');
   if (typeof TossPayments !== 'function') return toast('결제창을 불러오지 못했어요. 새로고침해 주세요.');
   const p = planOf(planId);
@@ -121,6 +156,31 @@ async function choose(planId, me, isChange) {
     await payment.requestBillingAuth({
       method: 'CARD',
       successUrl: `${base}checkout-success.html?plan=${encodeURIComponent(planId)}`,
+      failUrl: `${base}checkout-fail.html`
+    });
+  } catch (e) {
+    if (e && e.code === 'USER_CANCEL') toast('결제를 취소했어요.');
+    else toast((e && e.message) || '결제창을 열지 못했어요.', 6000);
+  }
+}
+
+/* 면접 7일 패스: 토스 일반 결제 (카드 정보는 저장하지 않아요) */
+async function buyPass(planId, me) {
+  if (!window.FB.configured && !DEMO) return toast('서비스 준비 중이에요.');
+  if (!isMember(window.FB.user) || !me || !me.ageVerified) { location.href = 'signup.html'; return; }
+  const p = planOf(planId);
+  if (!confirm(`${p.name} ${won(p.price)}을 결제할까요?\n7일 동안 이용하고 자동결제되지 않아요.`)) return;
+  try {
+    const o = await window.FB.call('preparePass', { plan: planId });
+    const base = location.href.replace(/[^/]*$/, '');
+    if (DEMO) { location.href = `checkout-success.html?type=pass&orderId=${o.orderId}&amount=${o.amount}&paymentKey=demo`; return; }
+    if (!CFG.tossClientKey || typeof TossPayments !== 'function') return toast('결제 연결 준비 중이에요.');
+    const payment = TossPayments(CFG.tossClientKey).payment({ customerKey: o.customerKey });
+    await payment.requestPayment({
+      method: 'CARD',
+      amount: { currency: 'KRW', value: o.amount },
+      orderId: o.orderId, orderName: o.orderName,
+      successUrl: `${base}checkout-success.html?type=pass`,
       failUrl: `${base}checkout-fail.html`
     });
   } catch (e) {
