@@ -42,9 +42,10 @@ function passCard(sub) {
       <div class="price">${won(p.price)}<small> / 7일 · 한 번 결제</small></div>
       <div class="muted">${esc(p.dsc)}</div>
       <ul>
-        <li>Job Interview 과정 60개 챕터 (자기소개·지원 동기·강점·약점·STAR 답변·연봉 협상·화상 면접)</li>
+        <li><strong>Job Interview 과정 60개 대화</strong> 전용 (3개 레벨 × 20개 · 자기소개·지원 동기·강점·약점·STAR 답변·연봉 협상·화상 면접)</li>
+        <li>하루 최대 10회 · 7일이면 60개 대화를 모두 연습할 수 있어요</li>
         <li>내 직무에 맞춘 면접관 역할, <strong>실시간 음성 대화</strong>와 녹음 기반 발음·억양 채점</li>
-        <li>자동결제 없이 7일 뒤 끝나요</li>
+        <li>자동결제 없이 7일 뒤 끝나요 · 다른 과정은 월 요금제에서 이용</li>
       </ul>
       ${busy ? '<button type="button" class="btn btn-lg" disabled>이용 중인 요금제가 끝난 뒤 구매할 수 있어요</button>'
         : `<button type="button" class="btn btn-primary btn-lg" data-pass="${p.id}">7일 패스 구매하기</button>`}

@@ -111,6 +111,7 @@ export function makeDemo(cfg) {
     startSession(d) {
       const u = needMember(), sub = u.subscription, p = sub && PLANS[sub.plan], now = Date.now();
       if (!canUse(sub) || !p) throw err('failed-precondition', '이용 중인 요금제가 없어요.');
+      if (p.onlyCategory && !String(d.chapterId).includes(`-${p.onlyCategory}-`)) throw err('permission-denied', '면접 7일 패스로는 Job Interview 과정만 이용할 수 있어요.');
       const cs = cycleStart(sub, now);
       const us = Object.assign({ cycleStart: cs, cycleCount: 0, day: kstDay(now), dayCount: 0, open: null }, u.usage || {});
       if (us.cycleStart !== cs) { us.cycleStart = cs; us.cycleCount = 0; }

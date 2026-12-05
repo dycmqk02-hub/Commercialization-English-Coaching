@@ -54,7 +54,7 @@
    firebase deploy --only functions,firestore:rules
    ```
    App Check 설정 전에 잠깐 테스트하려면 `functions/.env`에 `ENFORCE_APP_CHECK=false` (출시 전 반드시 삭제)
-4. **요금** — Daily·Flex 월 60,000원, 면접 7일 패스 30,000원(단건). 연간 요금제(Daily 연간·Flex 연간 700,000원)는 `visible: false`로 만들어만 둠 → 표시하려면 `assets/config.js`에서 `visible: true`, `functions/plans.js`에서 `hidden` 삭제, 이용약관 제4조 표에 행 추가. 바꿀 때는 `assets/config.js`의 `plans`와 `functions/plans.js`를 같은 값으로 수정 후 둘 다 배포
+4. **요금** — Daily·Flex 월 60,000원, 면접 7일 패스 105,000원(단건, Job Interview 60개 대화 전용). 연간 요금제(Daily 연간·Flex 연간 700,000원)는 `visible: false`로 만들어만 둠 → 표시하려면 `assets/config.js`에서 `visible: true`, `functions/plans.js`에서 `hidden` 삭제, 이용약관 제4조 표에 행 추가. 바꿀 때는 `assets/config.js`의 `plans`와 `functions/plans.js`를 같은 값으로 수정 후 둘 다 배포
 5. **비용 방어** — Google Cloud 결제 → 예산 및 알림에서 월 예산 알림(50%·90%·100%) 설정, AI Logic 사용자별 분당 한도 20회 유지
 6. **로그인 수단 추가** (설정 후 `assets/config.js`의 `loginProviders`에서 true로)
    - Google: Authentication에서 사용 설정만 하면 됨
@@ -64,7 +64,7 @@
 
 ## 세션 횟수 규칙
 
-- Daily: 하루 1회 (이용 기간 최대 31회) · Flex: 하루 최대 3회, 이용 기간 총 25회 · 면접 7일 패스: 하루 최대 3회, 7일간 총 10회 (Job Interview 과정 추천)
+- Daily: 하루 1회 (이용 기간 최대 31회) · Flex: 하루 최대 3회, 이용 기간 총 25회 · 면접 7일 패스: 하루 최대 10회, 7일간 총 60회, **Job Interview 과정만** (서버 `startSession`에서도 차단)
 - 연간 요금제: 12개월, 매달 결제일과 같은 날 그 달의 횟수를 새로 채움
 - "30분 세션 시작"을 누를 때 차감. 시작 3분 안에 대화 없이 나가면 복구. 같은 챕터를 40분 안에 다시 열면 차감 안 함.
 - 하루 = 한국 시간 자정 기준, 이용 기간 = 결제일부터 1개월. 남은 횟수 이월 없음.
@@ -73,7 +73,7 @@
 ## 환불 규칙 (functions `computeRefund`)
 
 - 미사용: 전액 / 사용: 결제액 − max(사용 세션 수 × 1회 금액, 결제액 × 경과일수 ÷ 기간일수) / 월 요금제는 남은 기간 7일 미만 환불 불가
-- 1회 금액(`refundUnit`): Daily 2,000원(60,000 ÷ 30) · Flex 2,400원(60,000 ÷ 25) · 면접 7일 패스 3,000원(30,000 ÷ 10)
+- 1회 금액(`refundUnit`): Daily 2,000원(60,000 ÷ 30) · Flex 2,400원(60,000 ÷ 25) · 면접 7일 패스 1,750원(105,000 ÷ 60), 경과분 하루 15,000원
 - 요금제 화면에서 예상 금액 확인 후 바로 요청 → 토스 결제 취소 API로 부분/전액 취소, 구독 즉시 종료
 
 ## 내 목소리 녹음

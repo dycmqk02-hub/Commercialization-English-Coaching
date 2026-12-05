@@ -96,6 +96,17 @@ function applyProfile() {
     : '설정에서 내 직업·업무 분야를 입력하면 맞춤 챕터 20개가 만들어져요';
 }
 
+/* 이용권이 특정 과정만 허용하면 그 과정 id (면접 7일 패스 → 'interview') */
+function onlyCategory() {
+  const sub = ACCOUNT.me && ACCOUNT.me.subscription;
+  const p = sub && (window.APP_CONFIG.plans || []).find(x => x.id === sub.plan);
+  return (p && p.onlyCategory) || null;
+}
+function passLockedHtml() {
+  return `<h2 id="modal-title" style="font-size:22px">면접 7일 패스 전용</h2>
+    <p class="notice" style="margin-top:14px">면접 7일 패스로는 <strong>Job Interview 과정 60개 대화</strong>만 이용할 수 있어요. 다른 과정은 월 요금제에서 열려요.</p>
+    <div class="btn-row" style="margin-top:14px"><a class="btn btn-primary" href="pricing.html">요금제 보기</a><button type="button" class="btn" data-close>닫기</button></div>`;
+}
 function bizLockedHtml() {
   return `<h2 id="modal-title" style="font-size:22px">Business · Academic English</h2>
     <p class="notice" style="margin-top:14px">이 과정은 내 직업(대학생이면 전공)에 맞춰 만들어져요. 설정 › 내 직업·업무 분야에 하는 일을 적고 <strong>저장하고 Business 챕터 만들기</strong>를 눌러 주세요.</p>
@@ -670,14 +681,14 @@ function bindNews(root, after) {
 function recommendChapter() {
   const last = DB.sessions[DB.sessions.length - 1];
   const level = last ? last.level : DB.settings.level;
-  const isPass = ACCOUNT.me && ACCOUNT.me.subscription && ACCOUNT.me.subscription.plan === 'pass7';
-  const cat = isPass ? 'interview' : (last ? last.category : 'daily');
-  const order = [cat, ...CATEGORIES.map(c => c.id).filter(c => c !== cat)];
+  const only = onlyCategory();
+  const cat = only || (last ? last.category : 'daily');
+  const order = only ? [only] : [cat, ...CATEGORIES.map(c => c.id).filter(c => c !== cat)];
   for (const c of order) {
     const ch = CHAPTERS.find(x => x.level === level && x.category === c && !x.news && !x.locked && bestScore(x.id) === null);
     if (ch) return ch;
   }
-  return CHAPTERS.find(x => x.level === level && !x.news && !x.locked);
+  return CHAPTERS.find(x => x.level === level && !x.news && !x.locked && (!only || x.category === only));
 }
 
 function avg(arr) { return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0; }
@@ -692,7 +703,7 @@ function viewHome(root) {
 
   root.innerHTML = `
     ${ACCOUNT.me && ACCOUNT.me.subscription && ACCOUNT.me.subscription.status === 'past_due' ? `<p class="notice" style="margin-bottom:18px">자동결제에 실패했어요. <a href="pricing.html">요금제 화면</a>에서 카드를 다시 등록해 주세요.</p>` : ''}
-    ${usageLine() ? `<p class="notice info" style="margin-bottom:18px">${usageLine()}</p>` : ''}
+    ${usageLine() ? `<p class="notice info" style="margin-bottom:18px">${usageLine()}${onlyCategory() ? '<br>면접 7일 패스 · Job Interview 과정 60개 대화를 이용할 수 있어요.' : ''}</p>` : ''}
     ${(DB.data.trialReports || []).length ? `<p class="small" style="margin:-8px 0 18px"><a href="#" id="trial-reports">📄 무료 체험 리포트 ${DB.data.trialReports.length}개 보기</a></p>` : ''}
     ${!hasBiz() ? `<p class="notice info" style="margin-bottom:18px"><a href="#/settings">설정</a>에서 내 직업·업무 분야(대학생이면 전공)를 적으면 Business English 또는 Academic English 20개 챕터가 내 일에 맞게 만들어져요.</p>` : ''}
     ${!SR ? `<p class="notice" style="margin-bottom:18px">이 브라우저는 음성 인식을 지원하지 않아요. <strong>Chrome 또는 Edge</strong>로 열어주세요.</p>` : ''}
@@ -902,6 +913,7 @@ Return JSON only:
 
 async function openPreview(chId) {
   const ch = chapterOf(chId);
+  if (onlyCategory() && ch.category !== onlyCategory()) { openModal(passLockedHtml()); return; }
   if (ch.locked) { openModal(bizLockedHtml()); return; }
   const lv = levelOf(ch.level), cat = catOf(ch.category);
   openModal(`<h2 id="modal-title" style="font-size:22px">${ch.number}. ${esc(ch.title)}</h2>

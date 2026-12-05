@@ -317,6 +317,7 @@ exports.startSession = onCall(callOpts(), async req => {
     const sub = u.subscription;
     if (!canUse(sub, now)) throw new HttpsError('failed-precondition', sub && sub.status === 'active' ? '이용 기간이 끝나 결제를 갱신하는 중이에요. 잠시 뒤 다시 시도해 주세요.' : '구독 중인 요금제가 없어요. 요금제 화면에서 결제해 주세요.');
     const p = PLANS[sub.plan];
+    if (p && p.onlyCategory && !chapterId.includes(`-${p.onlyCategory}-`)) throw new HttpsError('permission-denied', '면접 7일 패스로는 Job Interview 과정만 이용할 수 있어요.');
     const cs = cycleStartFor(sub, now);
     let usage = Object.assign({ cycleStart: cs, cycleCount: 0, day: kstDay(now), dayCount: 0, open: null }, u.usage || {});
     if (usage.cycleStart !== cs) { usage.cycleStart = cs; usage.cycleCount = 0; }
